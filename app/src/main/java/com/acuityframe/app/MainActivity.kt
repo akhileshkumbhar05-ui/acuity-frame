@@ -6,6 +6,7 @@ import android.app.AlertDialog
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -13,18 +14,22 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Log
+import android.util.Size
 import android.view.View
 import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.core.UseCaseGroup
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
@@ -210,33 +215,75 @@ class MainActivity : ComponentActivity() {
         } else {
             CameraSelector.DEFAULT_FRONT_CAMERA
         }
-        val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
         val imageAnalysis = ImageAnalysis.Builder()
             .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
             .setTargetRotation(viewport.rotation)
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .build()
-        val capture = ImageCapture.Builder()
+
+        fun createPreview(highDetail: Boolean): Preview = Preview.Builder()
             .setTargetRotation(viewport.rotation)
-            .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
-            .build()
-        val group = UseCaseGroup.Builder().setViewPort(viewport).addUseCase(preview).addUseCase(imageAnalysis)
-        val camera = try {
-            provider.bindToLifecycle(this, selector, group.addUseCase(capture).build()).also {
-                photoCapture = capture
+            .apply {
+                if (highDetail) {
+                    setResolutionSelector(ResolutionSelector.Builder()
+                        .setResolutionStrategy(ResolutionStrategy(
+                            Size(1920, 1440),
+                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER,
+                        ))
+                        .build())
+                }
             }
-        } catch (error: IllegalArgumentException) {
-            Log.w("AcuityCamera", "Could not bind photo capture with live analysis", error)
-            provider.unbind(capture)
-            provider.bindToLifecycle(
-                this,
-                selector,
-                UseCaseGroup.Builder().setViewPort(viewport).addUseCase(preview).addUseCase(imageAnalysis).build(),
-            ).also { showPhotoMessage(R.string.photo_unavailable) }
+            .build()
+            .also { it.surfaceProvider = previewView.surfaceProvider }
+
+        fun tryCamera(highDetailPreview: Boolean, highDetailStill: Boolean): Camera? {
+            val preview = createPreview(highDetailPreview)
+            val capture = ImageCapture.Builder()
+                .setTargetRotation(viewport.rotation)
+                .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                .apply {
+                    if (highDetailStill) {
+                        setResolutionSelector(ResolutionSelector.Builder()
+                            .setAllowedResolutionMode(ResolutionSelector.PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE)
+                            .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
+                            .build())
+                    }
+                }
+                .build()
+            val group = UseCaseGroup.Builder().setViewPort(viewport).addUseCase(preview)
+                .addUseCase(imageAnalysis).addUseCase(capture).build()
+            return try {
+                provider.bindToLifecycle(this, selector, group).also {
+                    photoCapture = capture
+                    previewUseCase = preview
+                    Log.d(
+                        "AcuityCamera",
+                        "Preview stream ${preview.resolutionInfo?.resolution}, photo stream ${capture.resolutionInfo?.resolution}",
+                    )
+                }
+            } catch (error: IllegalArgumentException) {
+                Log.d("AcuityCamera", "Camera stream combination unavailable", error)
+                provider.unbind(preview, capture, imageAnalysis)
+                null
+            }
         }
+
+        val camera = tryCamera(highDetailPreview = true, highDetailStill = true)
+            ?: tryCamera(highDetailPreview = false, highDetailStill = true)
+            ?: tryCamera(highDetailPreview = false, highDetailStill = false)
+            ?: run {
+                val preview = createPreview(highDetail = false)
+                provider.bindToLifecycle(
+                    this,
+                    selector,
+                    UseCaseGroup.Builder().setViewPort(viewport).addUseCase(preview).addUseCase(imageAnalysis).build(),
+                ).also {
+                    previewUseCase = preview
+                    showPhotoMessage(R.string.photo_unavailable)
+                }
+            }
         focusOverlay.bind(previewView, camera)
         cameraProvider = provider
-        previewUseCase = preview
         analysis = imageAnalysis
         imageAnalysis.setAnalyzer(analysisExecutor, AttentionAnalyzer(selectedPolicy::get))
         policyButton.visibility = View.VISIBLE
@@ -293,21 +340,48 @@ class MainActivity : ComponentActivity() {
         updateShutter()
         capture.takePicture(output, ContextCompat.getMainExecutor(this), object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(result: ImageCapture.OutputFileResults) {
-                finishPhotoSave(R.string.photo_saved)
+                if (isDestroyed) return
+                val uri = result.savedUri
+                if (uri == null) {
+                    finishPhotoSave(getString(R.string.photo_saved))
+                } else {
+                    showSavedDimensions(uri)
+                }
             }
 
             override fun onError(error: ImageCaptureException) {
                 Log.w("AcuityCamera", "Could not save photo", error)
-                finishPhotoSave(R.string.photo_failed)
+                finishPhotoSave(getString(R.string.photo_failed))
             }
         })
     }
 
-    private fun finishPhotoSave(message: Int) {
+    private fun showSavedDimensions(uri: Uri) {
+        analysisExecutor.execute {
+            val dimensions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            try {
+                contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, dimensions) }
+            } catch (error: Exception) {
+                Log.d("AcuityCamera", "Could not read saved JPEG dimensions", error)
+            }
+            runOnUiThread {
+                val message = if (dimensions.outWidth > 0 && dimensions.outHeight > 0) {
+                    getString(R.string.photo_saved_dimensions, dimensions.outWidth, dimensions.outHeight)
+                } else {
+                    getString(R.string.photo_saved)
+                }
+                finishPhotoSave(message)
+            }
+        }
+    }
+
+    private fun finishPhotoSave(message: CharSequence) {
         if (isDestroyed) return
         savingPhoto = false
         updateShutter()
-        showPhotoMessage(message)
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun showPhotoMessage(message: Int) {

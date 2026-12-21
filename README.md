@@ -47,6 +47,8 @@ Use `adb logcat -s AcuityAttention:D` to watch selections, accepted results, and
 
 Tap **Take photo** to save a JPEG with the preview's framing. On Android 10 and newer, photos appear in the **Acuity Frame** album under **Pictures**. Android 8 and 9 require storage permission and use the system gallery's default photo location. Open the JPEG in the gallery and check that its framing and orientation match the preview. The focus ring appears only in the viewfinder. The attention loop continues to analyze frames in the background.
 
+The app first requests a higher-detail preview and high-resolution JPEG while keeping the same viewfinder framing. If the camera cannot run that stream combination, it retries with a standard preview and then with standard capture settings. The photo confirmation shows the actual JPEG dimensions. Compare original gallery files from the same position and with matched framing. Tap the text before each shot and compare the smallest readable line at the same display size. Resolution shows how many pixels were saved. Legibility also depends on focus, motion, and interference when photographing a screen.
+
 ## Replay the attention policies in Python
 
 Install Python 3.10 or newer and FFmpeg with `ffprobe` on your path. Run from the repository root:
