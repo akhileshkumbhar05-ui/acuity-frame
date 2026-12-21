@@ -1,6 +1,6 @@
 import unittest
 
-from tools.replay_benchmark import benchmark
+from tools.replay_benchmark import ScenePixels, SceneTracker, benchmark
 
 WIDTH = HEIGHT = 32
 FPS = 8
@@ -41,6 +41,26 @@ class ReplayBenchmarkTest(unittest.TestCase):
             self.assertEqual(policy["accepted"], 1)
             self.assertEqual(policy["inspections"][0]["status"], "stale")
             self.assertIsNone(policy["inspections"][0]["detail"])
+
+    def test_equal_luminance_color_boundary_contributes_detail(self):
+        chroma = bytes(224 if x in (12, 13) and y >= 12 else 32 for y in range(16) for x in range(16))
+        frame = bytes([100]) * (WIDTH * HEIGHT) + chroma + bytes([128]) * (16 * 16)
+        report = benchmark([frame, frame], WIDTH, HEIGHT, FPS, budget=1, trace=True)
+        contrast = report["policies"]["contrast_and_change"]
+        self.assertEqual(contrast["inspections"][0]["region"], 15)
+        self.assertGreater(contrast["total_detail"], 0)
+        self.assertEqual(report["policies"]["scan_order"]["total_detail"], 0)
+
+    def test_uniform_luminance_shift_keeps_pending_result_valid(self):
+        first = bytes([60]) * (WIDTH * HEIGHT)
+        second = bytes([115]) * (WIDTH * HEIGHT)
+        tracker = SceneTracker(WIDTH, HEIGHT)
+        revisions = lambda pixels: [r.revision for r in tracker.regions(ScenePixels(pixels, WIDTH, HEIGHT))]
+        self.assertEqual(revisions(first), revisions(second))
+        report = benchmark([first, second], WIDTH, HEIGHT, FPS, budget=1)
+        for policy in report["policies"].values():
+            self.assertEqual(policy["accepted"], 1)
+            self.assertEqual(policy["stale"], 0)
 
     def test_last_frame_inspection_is_unresolved_not_stale(self):
         report = benchmark([scene(15)], WIDTH, HEIGHT, FPS, budget=1, trace=True)

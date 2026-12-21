@@ -50,8 +50,8 @@ internal class AttentionAnalyzer(
 
     private fun analyzeFrame(image: ImageProxy) {
         if (image.cropRect.isEmpty) return
-        val luma = LumaFrame(image)
-        val regions = tracker.update(luma.width, luma.height, luma::sample)
+        val frame = CameraFrame(image)
+        val regions = tracker.update(frame.width, frame.height, frame::sample)
         val request = attention.observe(regions.map { it.observation })
         // Deliver the same-frame measurement after validating against the next analyzed frame.
         val previous = completion
@@ -65,7 +65,7 @@ internal class AttentionAnalyzer(
             }
             Log.d(
                 TAG,
-                "$result region=${previous.request.trackId} revision=${previous.request.revision} " +
+                "$result region=${previous.request.trackId} revision=${previous.request.revision} detail=${previous.detail} " +
                     "inspectionUs=${previous.inspectionNanos / 1000} " +
                     "decisionToFeedbackMs=${SystemClock.elapsedRealtime() - previous.requestedAt}",
             )
@@ -76,13 +76,17 @@ internal class AttentionAnalyzer(
             val requestedAt = SystemClock.elapsedRealtime()
             val started = SystemClock.elapsedRealtimeNanos()
             try {
-                val detail = luma.inspect(region.bounds)
+                val detail = frame.inspect(region.bounds)
                 completion = Inspection(request, detail, SystemClock.elapsedRealtimeNanos() - started, requestedAt)
             } catch (error: RuntimeException) {
                 attention.complete(request, null)
                 throw error
             }
-            Log.d(TAG, "selected region=${request.trackId} revision=${request.revision}")
+            Log.d(
+                TAG,
+                "selected region=${request.trackId} revision=${request.revision} " +
+                    "relevance=${region.observation.relevance} confidence=${region.observation.previewConfidence}",
+            )
         }
     }
 

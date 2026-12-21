@@ -18,10 +18,10 @@ from tools.replay_benchmark import (
     Region,
     Replay,
     ScanOrder,
+    ScenePixels,
     SceneTracker,
     contrast_and_change,
     positive_int,
-    reference_detail,
     video_dimensions,
     video_frames,
 )
@@ -63,10 +63,9 @@ def load_clip(path: Path, limit: int) -> list[Frame]:
     frames = []
     try:
         for pixels in islice(source, limit):
-            if len(pixels) != width * height:
-                raise ValueError(f"Incomplete decoded frame in {path}")
-            regions = tracker.regions(pixels)
-            detail = {region.bounds: reference_detail(pixels, width, region.bounds) for region in regions}
+            frame = ScenePixels(pixels, width, height)
+            regions = tracker.regions(frame)
+            detail = {region.bounds: frame.detail(region.bounds) for region in regions}
             frames.append(Frame(regions, detail))
     finally:
         source.close()

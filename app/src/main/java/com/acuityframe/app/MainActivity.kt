@@ -206,6 +206,7 @@ class MainActivity : ComponentActivity() {
         }
         val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
         val imageAnalysis = ImageAnalysis.Builder()
+            .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
             .setTargetRotation(viewport.rotation)
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .build()

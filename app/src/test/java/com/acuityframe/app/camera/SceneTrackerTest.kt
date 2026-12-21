@@ -53,6 +53,37 @@ class SceneTrackerTest {
     }
 
     @Test
+    fun attentionSelectsColorBoundaryAtConstantLuminance() {
+        val regions = SceneTracker().update(32, 32) { x, y ->
+            val u = if (x in 24..27 && y >= 24) 224 else 32
+            SceneColor.pack(100, u, 128)
+        }
+
+        val request = checkNotNull(AttentionLoop().observe(regions.map { it.observation }))
+        assertEquals("region-4-4", request.trackId)
+    }
+
+    @Test
+    fun wholeFrameBrightnessShiftKeepsRevisionsButLocalColorChangeDoesNot() {
+        val tracker = SceneTracker()
+        val original = tracker.update(32, 32) { _, _ -> SceneColor.pack(60, 100, 128) }
+        val brighter = tracker.update(32, 32) { _, _ -> SceneColor.pack(115, 100, 128) }
+        assertEquals(original.map { it.observation.revision }, brighter.map { it.observation.revision })
+
+        val changed = tracker.update(32, 32) { x, y ->
+            SceneColor.pack(115, if (x < 8 && y < 8) 200 else 100, 128)
+        }
+        assertNotEquals(brighter.first().observation.revision, changed.first().observation.revision)
+        assertEquals(brighter.drop(1).map { it.observation.revision }, changed.drop(1).map { it.observation.revision })
+
+        val localLight = tracker.update(32, 32) { x, y ->
+            SceneColor.pack(if (x < 16 && y < 8) 255 else 115, 100, 128)
+        }
+        assertNotEquals(changed[1].observation.revision, localLight[1].observation.revision)
+        assertEquals(changed.drop(2).map { it.observation.revision }, localLight.drop(2).map { it.observation.revision })
+    }
+
+    @Test
     fun smallVariationsKeepRevisionButFrameSizeChangeResetsIt() {
         val tracker = SceneTracker()
         val original = tracker.update(32, 32) { _, _ -> 80 }

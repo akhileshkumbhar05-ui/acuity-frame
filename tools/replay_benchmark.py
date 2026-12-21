@@ -48,54 +48,91 @@ class Result:
 Policy = Callable[[list[Region]], Region | None]
 
 
+def color_difference(first: int, second: int, luma_shift: int = 0) -> int:
+    y = abs((first & 255) - (second & 255) - luma_shift)
+    u = abs((first >> 8 & 255) - (second >> 8 & 255))
+    v = abs((first >> 16 & 255) - (second >> 16 & 255))
+    return y + max(u, v) // 2
+
+
+class ScenePixels:
+    """Expose planar YUV 4:2:0, or a luminance-only replay frame."""
+
+    def __init__(self, data: bytes, width: int, height: int) -> None:
+        self.width = width
+        self.chroma_width = (width + 1) // 2
+        luma_size = width * height
+        chroma_size = self.chroma_width * ((height + 1) // 2)
+        if len(data) not in (luma_size, luma_size + 2 * chroma_size):
+            raise ValueError("Decoded frame size does not match video dimensions.")
+        pixels = memoryview(data)
+        self.y = pixels[:luma_size]
+        self.u = pixels[luma_size:luma_size + chroma_size]
+        self.v = pixels[luma_size + chroma_size:]
+
+    def sample(self, x: int, y: int) -> int:
+        luma = self.y[y * self.width + x]
+        if not self.u:
+            return luma
+        index = y // 2 * self.chroma_width + x // 2
+        return luma | (self.u[index] << 8) | (self.v[index] << 16)
+
+    def detail(self, bounds: Bounds) -> float:
+        luma = plane_contrast(self.y, self.width, bounds)
+        if not self.u:
+            return luma
+        left, top, right, bottom = bounds
+        subsampled = (left // 2, top // 2, (right + 1) // 2, (bottom + 1) // 2)
+        chroma = max(plane_contrast(plane, self.chroma_width, subsampled) for plane in (self.u, self.v))
+        return min(1.0, luma + chroma / 2)
+
+
 class SceneTracker:
-    """Mirror the Android grid, coarse luma sampling, and revision rules."""
+    """Mirror the Android grid, coarse color sampling, and revision rules."""
 
     def __init__(self, width: int, height: int) -> None:
-        self.width = width
-        self.height = height
-        self.columns = min(GRID_SIZE, width)
-        self.rows = min(GRID_SIZE, height)
-        self.anchors: dict[int, tuple[tuple[int, ...], int]] = {}
+        columns, rows = min(GRID_SIZE, width), min(GRID_SIZE, height)
+        self.grid = [
+            (column * width // columns, row * height // rows,
+             (column + 1) * width // columns, (row + 1) * height // rows)
+            for row in range(rows) for column in range(columns)
+        ]
+        self.anchors: dict[int, tuple[tuple[int, ...], int, int]] = {}
         self.next_revision = 0
 
-    def regions(self, frame: bytes) -> list[Region]:
+    def regions(self, frame: ScenePixels) -> list[Region]:
+        signatures = [self._samples(frame, bounds) for bounds in self.grid]
+        levels = sorted(sum(color & 255 for color in samples) // len(samples) for samples in signatures)
+        frame_luma = levels[len(levels) // 2]
         regions = []
-        for row in range(self.rows):
-            for column in range(self.columns):
-                index = row * self.columns + column
-                bounds = (
-                    column * self.width // self.columns,
-                    row * self.height // self.rows,
-                    (column + 1) * self.width // self.columns,
-                    (row + 1) * self.height // self.rows,
-                )
-                samples = self._samples(frame, bounds)
-                anchor, revision = self.anchors.get(index, (samples, -1))
-                change = mean(abs(a - b) for a, b in zip(anchor, samples))
-                if revision == -1 or change >= REVISION_THRESHOLD:
-                    revision = self.next_revision
-                    self.next_revision += 1
-                    self.anchors[index] = (samples, revision)
+        for index, (bounds, samples) in enumerate(zip(self.grid, signatures)):
+            anchor, anchor_luma, revision = self.anchors.get(index, (samples, frame_luma, -1))
+            luma_shift = frame_luma - anchor_luma
+            change = mean(color_difference(current, old, luma_shift) for current, old in zip(samples, anchor))
+            if revision == -1 or change >= REVISION_THRESHOLD:
+                revision = self.next_revision
+                self.next_revision += 1
+                self.anchors[index] = (samples, frame_luma, revision)
 
-                contrast = min(1.0, self._contrast(samples) / 48)
-                relevance = 0.1 + 0.45 * contrast + 0.45 * min(1.0, change / 32)
-                regions.append(Region(index, revision, bounds, relevance, 0.3 * contrast))
+            contrast = min(1.0, self._contrast(samples) / 48)
+            relevance = 0.1 + 0.45 * contrast + 0.45 * min(1.0, change / 32)
+            regions.append(Region(index, revision, bounds, relevance, 0.3 * contrast))
         return regions
 
-    def _samples(self, frame: bytes, bounds: Bounds) -> tuple[int, ...]:
+    @staticmethod
+    def _samples(frame: ScenePixels, bounds: Bounds) -> tuple[int, ...]:
         left, top, right, bottom = bounds
         xs = [left + (2 * i + 1) * (right - left) // (2 * SAMPLES_PER_SIDE)
               for i in range(SAMPLES_PER_SIDE)]
         ys = [top + (2 * i + 1) * (bottom - top) // (2 * SAMPLES_PER_SIDE)
               for i in range(SAMPLES_PER_SIDE)]
-        return tuple(frame[y * self.width + x] for y in ys for x in xs)
+        return tuple(frame.sample(x, y) for y in ys for x in xs)
 
     @staticmethod
     def _contrast(samples: tuple[int, ...]) -> float:
         side = SAMPLES_PER_SIDE
-        horizontal = sum(abs(samples[i] - samples[i - 1]) for i in range(len(samples)) if i % side)
-        vertical = sum(abs(samples[i] - samples[i - side]) for i in range(side, len(samples)))
+        horizontal = sum(color_difference(samples[i], samples[i - 1]) for i in range(len(samples)) if i % side)
+        vertical = sum(color_difference(samples[i], samples[i - side]) for i in range(side, len(samples)))
         return (horizontal + vertical) / (2 * side * (side - 1))
 
 
@@ -113,8 +150,8 @@ class ScanOrder:
         return region
 
 
-def reference_detail(frame: bytes, width: int, bounds: Bounds) -> float:
-    """Return normalized adjacent-pixel luma contrast at source resolution."""
+def plane_contrast(frame: memoryview, width: int, bounds: Bounds) -> float:
+    """Return normalized adjacent-pixel contrast at the plane’s native resolution."""
     left, top, right, bottom = bounds
     contrast = 0
     edge_count = 0
@@ -200,15 +237,14 @@ def benchmark(frames: Iterable[bytes], width: int, height: int, fps: int, budget
         "scan_order": Replay(ScanOrder(), budget),
     }
     frame_count = 0
-    for frame_count, frame in enumerate(frames, start=1):
-        if len(frame) != width * height:
-            raise ValueError("Decoded frame size does not match video dimensions.")
+    for frame_count, decoded in enumerate(frames, start=1):
+        frame = ScenePixels(decoded, width, height)
         regions = tracker.regions(frame)
         scores: dict[Bounds, float] = {}
 
         def measure(bounds: Bounds) -> float:
             if bounds not in scores:
-                scores[bounds] = reference_detail(frame, width, bounds)
+                scores[bounds] = frame.detail(bounds)
             return scores[bounds]
 
         for replay in policies.values():
@@ -243,13 +279,16 @@ def video_dimensions(path: Path) -> tuple[int, int]:
 def video_frames(path: Path, width: int, height: int, fps: int) -> Iterator[bytes]:
     command = [
         "ffmpeg", "-v", "error", "-nostdin", "-noautorotate", "-i", str(path),
-        "-map", "0:V:0", "-vf", f"fps={fps}", "-pix_fmt", "gray", "-threads:v", "1",
+        "-map", "0:V:0", "-vf", f"fps={fps}", "-pix_fmt", "yuv420p", "-threads:v", "1",
         "-f", "rawvideo", "pipe:1",
     ]
     with subprocess.Popen(command, stdout=subprocess.PIPE) as process:
         assert process.stdout is not None
+        frame_size = width * height + 2 * ((width + 1) // 2) * ((height + 1) // 2)
         try:
-            while frame := process.stdout.read(width * height):
+            while frame := process.stdout.read(frame_size):
+                if len(frame) != frame_size:
+                    raise ValueError(f"Incomplete decoded frame in {path}")
                 yield frame
             if process.wait():
                 raise ValueError(f"FFmpeg could not decode {path}")
