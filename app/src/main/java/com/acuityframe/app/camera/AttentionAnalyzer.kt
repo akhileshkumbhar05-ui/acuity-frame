@@ -11,8 +11,6 @@ import androidx.camera.view.transform.ImageProxyTransformFactory
 import androidx.camera.view.transform.OutputTransform
 import com.acuityframe.app.attention.AttentionLoop
 import com.acuityframe.app.attention.InspectionRequest
-import com.acuityframe.app.attention.RegionObservation
-import kotlin.math.sqrt
 
 @OptIn(TransformExperimental::class)
 internal class AttentionAnalyzer(
@@ -20,7 +18,6 @@ internal class AttentionAnalyzer(
 ) : ImageAnalysis.Analyzer {
     data class Frame(
         val transform: OutputTransform,
-        val faces: List<RectF>,
         val selected: RectF?,
     )
 
@@ -35,7 +32,7 @@ internal class AttentionAnalyzer(
         isUsingCropRect = true
         isUsingRotationDegrees = true
     }
-    private var tracker = FaceTracker()
+    private var tracker = SceneTracker()
     private var attention = AttentionLoop()
     private var lastAnalysis = -1L
     private var completion: Inspection? = null
@@ -47,8 +44,8 @@ internal class AttentionAnalyzer(
             val now = SystemClock.elapsedRealtime()
             if (lastAnalysis >= 0 && now - lastAnalysis < 125) return
             if (lastAnalysis >= 0 && now - lastAnalysis > 1000) {
-                completion?.let { Log.d(TAG, "discarded track=${it.request.trackId} after analysis gap") }
-                tracker = FaceTracker()
+                completion?.let { Log.d(TAG, "discarded region=${it.request.trackId} after analysis gap") }
+                tracker = SceneTracker()
                 attention = AttentionLoop()
                 completion = null
                 highlight = null
@@ -65,13 +62,8 @@ internal class AttentionAnalyzer(
     private fun analyzeFrame(image: ImageProxy) {
         if (image.cropRect.isEmpty) return
         val luma = LumaFrame(image)
-        val faces = tracker.update(luma.detectFaces())
-        val observations = faces.map { face ->
-            val size = sqrt(face.bounds.area)
-            RegionObservation(face.id, face.revision, (size * 2).coerceAtMost(1f), size)
-        }
-
-        val request = attention.observe(observations)
+        val regions = tracker.update(luma.width, luma.height, luma::sample)
+        val request = attention.observe(regions.map { it.observation })
         // Deliver the same-frame measurement after validating against the next analyzed frame.
         val previous = completion
         completion = null
@@ -84,18 +76,18 @@ internal class AttentionAnalyzer(
             }
             Log.d(
                 TAG,
-                "$result track=${previous.request.trackId} revision=${previous.request.revision} " +
+                "$result region=${previous.request.trackId} revision=${previous.request.revision} " +
                     "inspectionUs=${previous.inspectionNanos / 1000} " +
                     "decisionToFeedbackMs=${SystemClock.elapsedRealtime() - previous.requestedAt}",
             )
         }
 
         if (request != null) {
-            val face = faces.first { it.id == request.trackId }
+            val region = regions.first { it.observation.trackId == request.trackId }
             val requestedAt = SystemClock.elapsedRealtime()
             val started = SystemClock.elapsedRealtimeNanos()
             try {
-                val detail = luma.inspect(face.bounds)
+                val detail = luma.inspect(region.bounds)
                 completion = Inspection(request, detail, SystemClock.elapsedRealtimeNanos() - started, requestedAt)
             } catch (error: RuntimeException) {
                 attention.complete(request, null)
@@ -103,18 +95,17 @@ internal class AttentionAnalyzer(
             }
             highlight = request
             highlightTime = requestedAt
-            Log.d(TAG, "selected track=${request.trackId} revision=${request.revision}")
+            Log.d(TAG, "selected region=${request.trackId} revision=${request.revision}")
         }
 
-        val rectangles = faces.map { face ->
-            val (left, top, right, bottom) = face.bounds
-            RectF(left * luma.width, top * luma.height, right * luma.width, bottom * luma.height)
-        }
         val selected = highlight?.takeIf { SystemClock.elapsedRealtime() - highlightTime < 650 }?.let { current ->
-            val index = faces.indexOfFirst { it.id == current.trackId && it.revision == current.revision }
-            rectangles.getOrNull(index)
+            regions.firstOrNull {
+                it.observation.trackId == current.trackId && it.observation.revision == current.revision
+            }?.bounds?.let { (left, top, right, bottom) ->
+                RectF(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat())
+            }
         }
-        publish(Frame(transformFactory.getOutputTransform(image), rectangles, selected))
+        publish(Frame(transformFactory.getOutputTransform(image), selected))
     }
 
     private companion object {

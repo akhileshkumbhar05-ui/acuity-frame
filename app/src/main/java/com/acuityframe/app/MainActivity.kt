@@ -172,7 +172,7 @@ class MainActivity : ComponentActivity() {
                 if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) showFrame(frame)
             }
         })
-        status.setText(R.string.camera_searching)
+        status.setText(R.string.camera_scanning)
         updateShutter()
     }
 
@@ -237,20 +237,13 @@ class MainActivity : ComponentActivity() {
     private fun showFrame(frame: AttentionAnalyzer.Frame) {
         val target = previewView.outputTransform ?: return
         val transform = CoordinateTransform(frame.transform, target)
-        val faces = frame.faces.map { RectF(it).also(transform::mapRect) }
         val selected = frame.selected?.let { RectF(it).also(transform::mapRect) }
-        overlay.update(faces, selected)
-        status.setText(
-            when {
-                selected != null -> R.string.camera_inspecting
-                faces.isNotEmpty() -> R.string.camera_tracking
-                else -> R.string.camera_searching
-            },
-        )
+        overlay.update(selected)
+        status.setText(if (selected == null) R.string.camera_scanning else R.string.camera_inspecting)
     }
 
     override fun onStop() {
-        overlay.update(emptyList(), null)
+        overlay.update(null)
         super.onStop()
     }
 

@@ -6,9 +6,8 @@
     <string name="camera_permission_needed">Camera access is needed for the live preview</string>
     <string name="camera_starting">Starting camera…</string>
     <string name="camera_unavailable">Camera unavailable</string>
-    <string name="camera_searching">Looking for faces</string>
-    <string name="camera_tracking">Tracking faces</string>
-    <string name="camera_inspecting">Attention on face</string>
+    <string name="camera_scanning">Scanning scene</string>
+    <string name="camera_inspecting">Attention on selected region</string>
     <string name="photo_take">Take photo</string>
     <string name="photo_saving">Saving photo…</string>
     <string name="photo_saved">Photo saved to gallery</string>
