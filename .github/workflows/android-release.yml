@@ -1,0 +1,75 @@
+name: Publish Android update
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'gradle/**'
+      - '*.gradle.kts'
+      - 'gradlew'
+      - 'gradle.properties'
+      - 'tools/write_update_manifest.py'
+      - 'tools/publish_android_update.sh'
+      - '.github/workflows/android-release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: acuity-android-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check release signing configuration
+        id: signing
+        env:
+          KEYSTORE: ${{ secrets.ACUITY_UPDATE_KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.ACUITY_UPDATE_KEYSTORE_PASSWORD }}
+        run: |
+          if [[ -z "$KEYSTORE" || -z "$KEYSTORE_PASSWORD" ]]; then
+            echo "Android release signing is awaiting repository configuration." >> "$GITHUB_STEP_SUMMARY"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: steps.signing.outputs.ready == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
+        if: steps.signing.outputs.ready == 'true'
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Build, sign, and publish
+        if: steps.signing.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEYSTORE: ${{ secrets.ACUITY_UPDATE_KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.ACUITY_UPDATE_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          version=$((100 + GITHUB_RUN_NUMBER))
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          ./gradlew --no-daemon -PacuityVersionCode="$version" :app:testDebugUnitTest :app:assembleRelease
+
+          output=$(mktemp -d "$RUNNER_TEMP/acuity-update.XXXXXX")
+          trap 'rm -rf "$output"' EXIT
+          umask 077
+          printf '%s' "$KEYSTORE" | base64 --decode > "$output/signing.p12"
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$signer" sign --ks "$output/signing.p12" --ks-key-alias acuity-frame \
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD \
+            --out "$output/acuity-frame.apk" app/build/outputs/apk/release/app-release-unsigned.apk
+          gh auth setup-git --hostname github.com
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          tools/publish_android_update.sh "$version" "$output/acuity-frame.apk"
