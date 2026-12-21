@@ -51,6 +51,8 @@ The app first requests a higher-detail preview and high-resolution JPEG while ke
 
 ### Inspect original photo detail
 
+**Review photo** renders the whole photo near the display’s pixel size and averages source coverage when reducing it. **Clarity on** applies a mild luminance-edge adjustment to the display only. Toggle **Clarity off** to compare the same photo at the same framing and scale. The saved JPEG is unchanged. Text that occupies only a few displayed pixels can remain too small to resolve.
+
 After a shot, tap **Review photo**, then tap an area in the photo. The view keeps the original composition and shows the selected patch in an **Original detail** panel, decoded directly from the JPEG. Use **Close detail** to reveal the full photo again. If there is no recent photo in the current session, **Review photo** opens the Android picker for an existing JPEG.
 
 While camera preview is active, press and hold on an area. Acuity Frame focuses there and takes a temporary still for the same detail view. The temporary frame is kept out of the gallery and removed when you leave the review.

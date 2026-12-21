@@ -43,4 +43,6 @@
     <string name="review_detail">Original detail</string>
     <string name="review_close_detail">Close detail</string>
     <string name="detail_load_failed">Couldn’t open photo detail</string>
+    <string name="review_clarity_on">Clarity on</string>
+    <string name="review_clarity_off">Clarity off</string>
 </resources>

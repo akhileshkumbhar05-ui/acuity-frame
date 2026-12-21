@@ -8,6 +8,8 @@ import android.graphics.Rect
 import androidx.exifinterface.media.ExifInterface
 import java.io.InputStream
 
+internal data class PhotoOverview(val original: Bitmap, val clear: Bitmap)
+
 /** Decodes the scene for display and the selected region directly from the original JPEG. */
 internal class PhotoPixels(private val open: () -> InputStream) {
     private val orientation = open().use { stream ->
@@ -18,15 +20,38 @@ internal class PhotoPixels(private val open: () -> InputStream) {
         PhotoOrientation.entries.firstOrNull { it.exif == value } ?: PhotoOrientation.NORMAL
     }
 
-    fun overview(maxEdge: Int): Bitmap {
+    fun overview(view: PixelSize): PhotoOverview {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         open().use { BitmapFactory.decodeStream(it, null, bounds) }
         require(bounds.outWidth > 0 && bounds.outHeight > 0)
+        val sourceSize = PixelSize(bounds.outWidth, bounds.outHeight)
+        val rawView = if (orientation.swapsAxes) PixelSize(view.height, view.width) else view
+        val fittedSize = sourceSize.fitWithin(rawView)
+
         val options = BitmapFactory.Options().apply { inSampleSize = 1 }
-        while (maxOf(bounds.outWidth, bounds.outHeight) / options.inSampleSize > maxEdge) {
+        while (sourceSize.width / options.inSampleSize / 2 >= fittedSize.width &&
+            sourceSize.height / options.inSampleSize / 2 >= fittedSize.height
+        ) {
             options.inSampleSize *= 2
         }
-        return upright(requireNotNull(open().use { BitmapFactory.decodeStream(it, null, options) }))
+        val decoded = requireNotNull(open().use { BitmapFactory.decodeStream(it, null, options) })
+        val decodedSize = PixelSize(decoded.width, decoded.height)
+        val renderSize = decodedSize.fitWithin(fittedSize)
+        val pixels = try {
+            areaResample(decodedSize, renderSize) { y, row ->
+                decoded.getPixels(row, 0, decoded.width, 0, y, decoded.width, 1)
+            }
+        } finally {
+            decoded.recycle()
+        }
+
+        fun render(): Bitmap = upright(
+            Bitmap.createBitmap(pixels, renderSize.width, renderSize.height, Bitmap.Config.ARGB_8888),
+        ).apply { density = Bitmap.DENSITY_NONE }
+
+        val original = render()
+        clarifyEdges(pixels, renderSize)
+        return PhotoOverview(original, render())
     }
 
     @Suppress("DEPRECATION") // The stream overload is available on Android 8.

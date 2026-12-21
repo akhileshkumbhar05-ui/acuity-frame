@@ -21,6 +21,15 @@
         android:layout_margin="12dp"
         android:text="@string/depth_back" />
 
+    <Button
+        android:id="@+id/review_clarity"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_margin="12dp"
+        android:text="@string/review_clarity_on"
+        android:visibility="gone" />
+
     <TextView
         android:id="@+id/review_instruction"
         android:layout_width="wrap_content"

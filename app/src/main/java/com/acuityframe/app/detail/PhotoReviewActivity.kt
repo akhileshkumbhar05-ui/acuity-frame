@@ -12,6 +12,7 @@ import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnLayout
 import com.acuityframe.app.R
 import java.io.File
 import java.util.concurrent.Executors
@@ -22,6 +23,9 @@ class PhotoReviewActivity : ComponentActivity() {
     private lateinit var detail: ImageView
     private lateinit var panel: View
     private lateinit var instruction: TextView
+    private lateinit var clarityButton: Button
+    private var clarityEnabled = true
+    private var renderedPhoto: PhotoOverview? = null
     private var temporaryFile: File? = null
     private var reader: PhotoPixels? = null
     @Volatile private var selectionId = 0
@@ -34,6 +38,12 @@ class PhotoReviewActivity : ComponentActivity() {
         detail = findViewById(R.id.review_detail)
         panel = findViewById(R.id.review_panel)
         instruction = findViewById(R.id.review_instruction)
+        clarityEnabled = savedInstanceState?.getBoolean(CLARITY_ENABLED, true) ?: true
+        clarityButton = findViewById(R.id.review_clarity)
+        clarityButton.setOnClickListener {
+            clarityEnabled = !clarityEnabled
+            showOverview()
+        }
         findViewById<Button>(R.id.review_back).setOnClickListener { finish() }
         findViewById<Button>(R.id.review_close_detail).setOnClickListener {
             selectionId++
@@ -62,24 +72,34 @@ class PhotoReviewActivity : ComponentActivity() {
             PhotoPoint(it.getFloat(DETAIL_X), it.getFloat(DETAIL_Y))
         }
         val file = temporaryFile
-        val maxEdge = resources.displayMetrics.let { maxOf(it.widthPixels, it.heightPixels).coerceAtMost(2048) }
-        decoder.execute {
-            try {
-                val source = PhotoPixels {
-                    if (file != null) file.inputStream() else checkNotNull(contentResolver.openInputStream(checkNotNull(uri)))
+        overview.doOnLayout { view ->
+            val size = PixelSize(view.width, view.height).fitWithin(PixelSize(2560, 2560))
+            decoder.execute {
+                try {
+                    val source = PhotoPixels {
+                        if (file != null) file.inputStream() else checkNotNull(contentResolver.openInputStream(checkNotNull(uri)))
+                    }
+                    val rendered = source.overview(size)
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        reader = source
+                        renderedPhoto = rendered
+                        showOverview()
+                        if (initial != null) showDetail(initial)
+                    }
+                } catch (error: Exception) {
+                    Log.w("AcuityCamera", "Could not open photo", error)
+                    runOnUiThread { if (!isDestroyed) instruction.setText(R.string.detail_load_failed) }
                 }
-                val bitmap = source.overview(maxEdge)
-                runOnUiThread {
-                    if (isFinishing || isDestroyed) return@runOnUiThread
-                    reader = source
-                    overview.setImageBitmap(bitmap)
-                    if (initial != null) showDetail(initial)
-                }
-            } catch (error: Exception) {
-                Log.w("AcuityCamera", "Could not open photo", error)
-                runOnUiThread { if (!isDestroyed) instruction.setText(R.string.detail_load_failed) }
             }
         }
+    }
+
+    private fun showOverview() {
+        val photo = renderedPhoto ?: return
+        overview.setImageBitmap(if (clarityEnabled) photo.clear else photo.original)
+        clarityButton.setText(if (clarityEnabled) R.string.review_clarity_on else R.string.review_clarity_off)
+        clarityButton.visibility = View.VISIBLE
     }
 
     private fun showDetail(point: PhotoPoint) {
@@ -106,6 +126,7 @@ class PhotoReviewActivity : ComponentActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean(CLARITY_ENABLED, clarityEnabled)
         selected?.let {
             outState.putFloat(DETAIL_X, it.x)
             outState.putFloat(DETAIL_Y, it.y)
@@ -121,6 +142,7 @@ class PhotoReviewActivity : ComponentActivity() {
     }
 
     internal companion object {
+        private const val CLARITY_ENABLED = "clarityEnabled"
         private const val TEMPORARY_NAME = "temporaryDetailName"
         private const val DETAIL_X = "detailX"
         private const val DETAIL_Y = "detailY"
