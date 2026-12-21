@@ -10,6 +10,7 @@ import com.acuityframe.app.attention.InspectionRequest
 
 internal class AttentionAnalyzer(
     private val policySource: () -> AttentionPolicy?,
+    private val onFrame: ((CameraFrame) -> Unit)? = null,
 ) : ImageAnalysis.Analyzer {
     private data class Inspection(
         val request: InspectionRequest,
@@ -51,6 +52,7 @@ internal class AttentionAnalyzer(
     private fun analyzeFrame(image: ImageProxy) {
         if (image.cropRect.isEmpty) return
         val frame = CameraFrame(image)
+        onFrame?.invoke(frame)
         val regions = tracker.update(frame.width, frame.height, frame::sample)
         val request = attention.observe(regions.map { it.observation })
         // Deliver the same-frame measurement after validating against the next analyzed frame.

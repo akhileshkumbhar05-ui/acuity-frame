@@ -1,6 +1,6 @@
 # Acuity Frame
 
-Acuity Frame is an Android camera project inspired by how the eyes and brain work together to perceive a scene. The prototype shows a live preview with tap-to-focus, analyzes scene regions in the background, and saves still photos to the gallery.
+Acuity Frame is an Android camera project inspired by how the eyes and brain work together to perceive a scene. The app uses live scene depth to inform tap-to-focus and saves photos and videos to the gallery.
 
 ## Develop locally
 
@@ -12,7 +12,7 @@ Run these commands from the repository root:
 ./gradlew :app:assembleDebug :app:lintDebug
 ```
 
-The APK is generated at `app/build/outputs/apk/debug/app-debug.apk`. To install it on a connected device or a running emulator with Android 8.0 (API 26) or newer, run `./gradlew :app:installDebug`. On Windows, use `gradlew.bat`.
+The first build downloads and verifies the pinned 66 MB MiDaS model. The APK includes the model so depth analysis can run offline. The APK is generated at `app/build/outputs/apk/debug/app-debug.apk`. To install it on a connected device or a running emulator with Android 8.0 (API 26) or newer, run `./gradlew :app:installDebug`. On Windows, use `gradlew.bat`.
 
 ## Project layout
 
@@ -41,13 +41,15 @@ Run the attention tests with `./gradlew :app:testDebugUnitTest`.
 
 ## Try the live preview
 
-On an Android phone, open the app and allow camera access. Tap a spot in the preview to focus and meter exposure there. The ring appears at the tap and clears shortly after the camera responds. A green ring means autofocus reported success. To test it, place a nearby object against a distant background, then tap the object and the background in turn while holding the phone still.
+On an Android phone, open the app and allow camera access. Tap a spot in the preview to focus and meter exposure there. A green ring means autofocus reported success. The focus stays on the tapped plane until you tap again or leave the viewfinder. To test it, hold the phone still and place a nearby object just beside some text farther away. Tap the text near the object's edge, then tap the object and compare their sharpness in the preview.
+
+The main viewfinder runs [MiDaS v2.1 small](https://github.com/isl-org/MiDaS/releases/tag/v2_1) on recent preview frames to estimate which parts of the image are closer or farther away. When the tap is near a change in depth, the lens gets a smaller autofocus region so it is less likely to pick up an adjacent plane. Exposure uses the regular metering area. Framing and magnification stay fixed. If the depth estimate is stale or unavailable, the viewfinder uses standard tap-to-focus. A copy of the MiDaS MIT license is bundled with the app.
 
 Use `adb logcat -s AcuityAttention:D` to watch selections, accepted results, and discarded results. Change a selected region between analyzed frames to test whether its in-flight result gets discarded. Camera motion and uneven lighting changes can also trigger revisions. For a color test, try two differently colored objects of similar brightness and inspect the logged relevance and detail. The analyzer processes at most eight frames per second and checks each result against the next analyzed frame. The log reports pixel-inspection time and decision-to-feedback delay. The latter includes the deliberate wait and does not measure camera-to-display latency. Analysis runs locally without saving preview frames.
 
-Tap **Take photo** to save a JPEG with the preview's framing. On Android 10 and newer, photos appear in the **Acuity Frame** album under **Pictures**. Android 8 and 9 require storage permission and use the system gallery's default photo location. Open the JPEG in the gallery and check that its framing and orientation match the preview. The focus ring appears only in the viewfinder. The attention loop continues to analyze frames in the background.
+Tap **Take photo** to save a JPEG with the preview's framing. Tap **Video**, focus in the viewfinder, then tap **Record video** and **Stop video** to save a silent MP4. The shutter waits for any tap-to-focus already underway before capturing. You can tap to refocus while recording. On Android 10 and newer, photos and videos appear in the **Acuity Frame** albums under **Pictures** and **Movies**. Android 8 and 9 require storage permission to save to the gallery.
 
-The app first requests a higher-detail preview and high-resolution JPEG while keeping the same viewfinder framing. If the camera cannot run that stream combination, it retries with a standard preview and then with standard capture settings. The photo confirmation shows the actual JPEG dimensions. Compare original gallery files from the same position and with matched framing. Tap the text before each shot and compare the smallest readable line at the same display size. Resolution shows how many pixels were saved. Legibility also depends on focus, motion, and interference when photographing a screen.
+The app first requests a higher-detail preview and high-resolution JPEG. In video mode it tries the highest supported recording quality with live depth, down to HD where available. Some devices can only run capture with standard tap-to-focus. Compare original gallery files from the same position and at the same display size. Focus can preserve the detail the camera captures. Legibility also depends on how many display pixels each letter occupies, motion, and interference when photographing a screen.
 
 ### Inspect original photo detail
 

@@ -23,14 +23,24 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.DynamicRange
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.MirrorMode
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCase
 import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.MediaStoreOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -41,6 +51,7 @@ import com.acuityframe.app.attention.LearnedAttentionPolicy
 import com.acuityframe.app.attention.PolicyDocument
 import com.acuityframe.app.camera.AttentionAnalyzer
 import com.acuityframe.app.camera.FocusOverlay
+import com.acuityframe.app.camera.LiveDepthEstimator
 import com.acuityframe.app.depth.DepthLabActivity
 import com.acuityframe.app.detail.PhotoPoint
 import com.acuityframe.app.detail.PhotoReviewActivity
@@ -58,14 +69,21 @@ class MainActivity : ComponentActivity() {
     private lateinit var status: TextView
     private lateinit var permissionButton: Button
     private lateinit var shutterButton: Button
+    private lateinit var modeButton: Button
     private lateinit var policyButton: Button
     private lateinit var depthButton: Button
+    private lateinit var liveDepth: LiveDepthEstimator
     private val selectedPolicy = AtomicReference<LearnedAttentionPolicy?>()
     private var policyDocument: String? = null
     private var cameraProvider: ProcessCameraProvider? = null
     private var previewUseCase: Preview? = null
     private var analysis: ImageAnalysis? = null
     private var photoCapture: ImageCapture? = null
+    private var videoCapture: VideoCapture<Recorder>? = null
+    private var videoMode = false
+    private var startingVideo = false
+    private var finishingVideo = false
+    private var recording: Recording? = null
     private var savingPhoto = false
     private var lastPhoto: Uri? = null
     private var frontCamera = false
@@ -75,8 +93,8 @@ class MainActivity : ComponentActivity() {
     private val requestPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startCamera() else showPermission()
     }
-    private val requestPhotoStorage = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) takePhoto() else showPhotoMessage(R.string.photo_storage_needed)
+    private val requestStorage = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) useShutter() else showCameraMessage(R.string.photo_storage_needed)
     }
 
     private val chooseReviewPhoto = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -90,13 +108,21 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         updates = UpdateController(this)
+        liveDepth = LiveDepthEstimator(this)
         setContentView(R.layout.activity_main)
         previewView = findViewById(R.id.camera_preview)
         focusOverlay = findViewById(R.id.focus_overlay)
         status = findViewById(R.id.camera_status)
         permissionButton = findViewById(R.id.camera_permission)
         shutterButton = findViewById(R.id.camera_shutter)
-        shutterButton.setOnClickListener { takePhoto() }
+        shutterButton.setOnClickListener { useShutter() }
+        videoMode = savedInstanceState?.getBoolean("videoMode") ?: false
+        modeButton = findViewById(R.id.camera_mode)
+        modeButton.setOnClickListener {
+            videoMode = !videoMode
+            releaseCamera()
+            startCamera()
+        }
         focusOverlay.onInspect = ::capturePreviewDetail
         lastPhoto = savedInstanceState?.getString("lastPhoto")?.let(Uri::parse)
         findViewById<Button>(R.id.review_photo).setOnClickListener {
@@ -116,7 +142,7 @@ class MainActivity : ComponentActivity() {
         previewView.previewStreamState.observe(this) { state ->
             val streaming = state == PreviewView.StreamState.STREAMING
             focusOverlay.setStreaming(streaming)
-            if (streaming) status.setText(R.string.camera_tap_to_focus)
+            if (streaming) showViewfinderStatus()
             updateShutter()
         }
         permissionRequested = savedInstanceState?.getBoolean("cameraPermissionRequested") ?: false
@@ -151,6 +177,7 @@ class MainActivity : ComponentActivity() {
         outState.putBoolean("cameraPermissionRequested", permissionRequested)
         outState.putString("policyDocument", policyDocument)
         outState.putString("lastPhoto", lastPhoto?.toString())
+        outState.putBoolean("videoMode", videoMode)
         super.onSaveInstanceState(outState)
     }
 
@@ -205,10 +232,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startCamera() {
-        if (startingCamera || analysis != null) return
+        if (startingCamera || previewUseCase != null) return
         startingCamera = true
         permissionButton.visibility = View.GONE
         status.setText(R.string.camera_starting)
+        updateShutter()
         previewView.doOnLayout {
             val future = ProcessCameraProvider.getInstance(this)
             future.addListener({
@@ -220,6 +248,7 @@ class MainActivity : ComponentActivity() {
                     status.setText(R.string.camera_unavailable)
                 } finally {
                     startingCamera = false
+                    updateShutter()
                 }
             }, ContextCompat.getMainExecutor(this))
         }
@@ -254,7 +283,23 @@ class MainActivity : ComponentActivity() {
             .build()
             .also { it.surfaceProvider = previewView.surfaceProvider }
 
-        fun tryCamera(highDetailPreview: Boolean, highDetailStill: Boolean): Camera? {
+        fun tryUseCases(preview: Preview, capture: UseCase?, analyzeDepth: Boolean): Camera? {
+            val group = UseCaseGroup.Builder().setViewPort(viewport).addUseCase(preview)
+            if (analyzeDepth) group.addUseCase(imageAnalysis)
+            if (capture != null) group.addUseCase(capture)
+            return try {
+                provider.bindToLifecycle(this, selector, group.build()).also {
+                    previewUseCase = preview
+                    analysis = imageAnalysis.takeIf { analyzeDepth }
+                }
+            } catch (error: IllegalArgumentException) {
+                Log.d("AcuityCamera", "Camera stream combination unavailable", error)
+                provider.unbind(*listOfNotNull(preview, capture, imageAnalysis).toTypedArray())
+                null
+            }
+        }
+
+        fun tryPhoto(highDetailPreview: Boolean, highDetailStill: Boolean, analyzeDepth: Boolean = true): Camera? {
             val preview = createPreview(highDetailPreview)
             val capture = ImageCapture.Builder()
                 .setTargetRotation(viewport.rotation)
@@ -268,68 +313,116 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 .build()
-            val group = UseCaseGroup.Builder().setViewPort(viewport).addUseCase(preview)
-                .addUseCase(imageAnalysis).addUseCase(capture).build()
-            return try {
-                provider.bindToLifecycle(this, selector, group).also {
-                    photoCapture = capture
-                    previewUseCase = preview
-                    Log.d(
-                        "AcuityCamera",
-                        "Preview stream ${preview.resolutionInfo?.resolution}, photo stream ${capture.resolutionInfo?.resolution}",
-                    )
-                }
-            } catch (error: IllegalArgumentException) {
-                Log.d("AcuityCamera", "Camera stream combination unavailable", error)
-                provider.unbind(preview, capture, imageAnalysis)
-                null
+            return tryUseCases(preview, capture, analyzeDepth)?.also {
+                photoCapture = capture
+                Log.d(
+                    "AcuityCamera",
+                    "Preview stream ${preview.resolutionInfo?.resolution}, photo stream ${capture.resolutionInfo?.resolution}",
+                )
             }
         }
 
-        val camera = tryCamera(highDetailPreview = true, highDetailStill = true)
-            ?: tryCamera(highDetailPreview = false, highDetailStill = true)
-            ?: tryCamera(highDetailPreview = false, highDetailStill = false)
-            ?: run {
-                val preview = createPreview(highDetail = false)
-                provider.bindToLifecycle(
-                    this,
-                    selector,
-                    UseCaseGroup.Builder().setViewPort(viewport).addUseCase(preview).addUseCase(imageAnalysis).build(),
-                ).also {
-                    previewUseCase = preview
-                    showPhotoMessage(R.string.photo_unavailable)
+        fun tryVideo(): Camera? {
+            val info = selector.filter(provider.availableCameraInfos).firstOrNull() ?: return null
+            val qualities = Recorder.getVideoCapabilities(info).getSupportedQualities(DynamicRange.SDR)
+            for (analyzeDepth in listOf(true, false)) {
+                for (quality in qualities.filter { !analyzeDepth || it != Quality.SD || qualities.size == 1 }) {
+                    val recorder = Recorder.Builder().setQualitySelector(QualitySelector.from(quality)).build()
+                    val capture = VideoCapture.Builder(recorder)
+                        .setTargetRotation(viewport.rotation)
+                        .setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY)
+                        .build()
+                    val camera = tryUseCases(createPreview(highDetail = false), capture, analyzeDepth)
+                    if (camera != null) {
+                        videoCapture = capture
+                        Log.d("AcuityCamera", "Video quality $quality, analysis=$analyzeDepth")
+                        return camera
+                    }
                 }
             }
+            return null
+        }
+
+        val requested = if (videoMode) {
+            tryVideo()
+        } else {
+            tryPhoto(highDetailPreview = true, highDetailStill = true)
+                ?: tryPhoto(highDetailPreview = false, highDetailStill = true)
+                ?: tryPhoto(highDetailPreview = false, highDetailStill = false)
+                ?: tryPhoto(highDetailPreview = false, highDetailStill = true, analyzeDepth = false)
+                ?: tryPhoto(highDetailPreview = false, highDetailStill = false, analyzeDepth = false)
+        }
+        val camera = requested ?: checkNotNull(
+            tryUseCases(createPreview(highDetail = false), null, analyzeDepth = true)
+                ?: tryUseCases(createPreview(highDetail = false), null, analyzeDepth = false),
+        ).also {
+            showCameraMessage(if (videoMode) R.string.video_unavailable else R.string.photo_unavailable)
+        }
         frontCamera = selector == CameraSelector.DEFAULT_FRONT_CAMERA
         focusOverlay.bind(previewView, camera)
         cameraProvider = provider
-        analysis = imageAnalysis
-        imageAnalysis.setAnalyzer(analysisExecutor, AttentionAnalyzer(selectedPolicy::get))
-        policyButton.visibility = View.VISIBLE
+        val binding = Any()
+        val mirrored = frontCamera
+        focusOverlay.focusSize = { point ->
+            liveDepth.meteringSize(binding, if (mirrored) 1f - point.x else point.x, point.y)
+        }
+        analysis?.setAnalyzer(
+            analysisExecutor,
+            AttentionAnalyzer(selectedPolicy::get) { frame -> liveDepth.offer(frame, binding) },
+        )
+        policyButton.visibility = if (analysis != null) View.VISIBLE else View.GONE
         depthButton.visibility = View.VISIBLE
+        modeButton.visibility = View.VISIBLE
+        if (previewView.previewStreamState.value == PreviewView.StreamState.STREAMING) showViewfinderStatus()
         updateShutter()
     }
 
     private fun openDepthLab() {
-        if (savingPhoto || analysis == null) return
-        analysis?.clearAnalyzer()
-        cameraProvider?.unbind(*listOfNotNull(previewUseCase, analysis, photoCapture).toTypedArray())
-        previewUseCase = null
-        analysis = null
-        photoCapture = null
-        focusOverlay.setStreaming(false)
+        if (savingPhoto || startingVideo || recording != null || finishingVideo || previewUseCase == null) return
+        releaseCamera()
         depthButton.visibility = View.GONE
+        modeButton.visibility = View.GONE
         updateShutter()
         startActivity(Intent(this, DepthLabActivity::class.java))
     }
 
+    private fun releaseCamera() {
+        analysis?.clearAnalyzer()
+        cameraProvider?.unbind(*listOfNotNull(previewUseCase, analysis, photoCapture, videoCapture).toTypedArray())
+        previewUseCase = null
+        analysis = null
+        photoCapture = null
+        videoCapture = null
+        focusOverlay.setStreaming(false)
+        focusOverlay.focusSize = null
+    }
+
+    private fun showViewfinderStatus() {
+        status.setText(when {
+            recording != null && !finishingVideo -> R.string.video_recording
+            analysis == null -> R.string.camera_tap_without_depth
+            else -> R.string.camera_tap_to_focus
+        })
+    }
+
     private fun updateShutter() {
-        depthButton.isEnabled = !savingPhoto
-        findViewById<Button>(R.id.review_photo).isEnabled = !savingPhoto
-        shutterButton.visibility = if (photoCapture == null) View.GONE else View.VISIBLE
-        shutterButton.isEnabled = !savingPhoto &&
-            previewView.previewStreamState.value == PreviewView.StreamState.STREAMING
-        shutterButton.setText(if (savingPhoto) R.string.photo_saving else R.string.photo_take)
+        val busy = savingPhoto || startingVideo || recording != null || finishingVideo
+        focusOverlay.capturePending = savingPhoto || startingVideo
+        depthButton.isEnabled = !busy && !startingCamera
+        modeButton.isEnabled = !busy && !startingCamera
+        modeButton.setText(if (videoMode) R.string.photo_mode else R.string.video_mode)
+        findViewById<Button>(R.id.review_photo).isEnabled = !busy
+        shutterButton.visibility = if (photoCapture != null || videoCapture != null) View.VISIBLE else View.GONE
+        shutterButton.isEnabled = !savingPhoto && !startingVideo && !finishingVideo &&
+            (recording != null || previewView.previewStreamState.value == PreviewView.StreamState.STREAMING)
+        shutterButton.setText(when {
+            savingPhoto -> R.string.photo_saving
+            startingVideo -> R.string.video_starting
+            finishingVideo -> R.string.video_saving
+            recording != null -> R.string.video_stop
+            videoMode -> R.string.video_record
+            else -> R.string.photo_take
+        })
     }
 
     private fun capturePreviewDetail(point: PhotoPoint) {
@@ -341,7 +434,7 @@ class MainActivity : ComponentActivity() {
             File.createTempFile("acuity-detail-", ".jpg", directory)
         } catch (error: IOException) {
             Log.w("AcuityCamera", "Could not create detail frame", error)
-            showPhotoMessage(R.string.detail_load_failed)
+            showCameraMessage(R.string.detail_load_failed)
             return
         }
         val metadata = ImageCapture.Metadata().apply { isReversedHorizontal = frontCamera }
@@ -372,17 +465,37 @@ class MainActivity : ComponentActivity() {
         })
     }
 
-    private fun takePhoto() {
-        val capture = photoCapture ?: return
+    private fun useShutter() {
         if (!shutterButton.isEnabled) return
+        if (recording != null) {
+            stopVideo()
+            return
+        }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
             PackageManager.PERMISSION_GRANTED
         ) {
-            requestPhotoStorage.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            requestStorage.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
             return
         }
+        if (videoMode) prepareVideo() else preparePhoto()
+    }
 
+    private fun preparePhoto() {
+        val capture = photoCapture ?: return
+        savingPhoto = true
+        updateShutter()
+        focusOverlay.afterFocus {
+            if (isFinishing || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                savingPhoto = false
+                if (!isDestroyed) updateShutter()
+            } else {
+                takePhoto(capture)
+            }
+        }
+    }
+
+    private fun takePhoto(capture: ImageCapture) {
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, "AcuityFrame_${System.currentTimeMillis()}.jpg")
             put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
@@ -396,8 +509,6 @@ class MainActivity : ComponentActivity() {
             values,
         ).build()
         previewView.display?.let { capture.targetRotation = it.rotation }
-        savingPhoto = true
-        updateShutter()
         capture.takePicture(output, ContextCompat.getMainExecutor(this), object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(result: ImageCapture.OutputFileResults) {
                 if (isDestroyed) return
@@ -415,6 +526,71 @@ class MainActivity : ComponentActivity() {
                 finishPhotoSave(getString(R.string.photo_failed))
             }
         })
+    }
+
+    private fun prepareVideo() {
+        val capture = videoCapture ?: return
+        startingVideo = true
+        updateShutter()
+        focusOverlay.afterFocus {
+            startingVideo = false
+            if (isFinishing || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                if (!isDestroyed) updateShutter()
+            } else {
+                startVideo(capture)
+            }
+        }
+    }
+
+    private fun startVideo(capture: VideoCapture<Recorder>) {
+        val values = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, "AcuityFrame_${System.currentTimeMillis()}.mp4")
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/Acuity Frame")
+            }
+        }
+        val output = MediaStoreOutputOptions.Builder(contentResolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+            .setContentValues(values)
+            .build()
+        previewView.display?.let { capture.targetRotation = it.rotation }
+        try {
+            recording = capture.output.prepareRecording(this, output)
+                .start(ContextCompat.getMainExecutor(this)) { event ->
+                    when (event) {
+                        is VideoRecordEvent.Start -> if (!isDestroyed) showViewfinderStatus()
+                        is VideoRecordEvent.Finalize -> finishVideo(event)
+                    }
+                }
+        } catch (error: RuntimeException) {
+            Log.w("AcuityCamera", "Could not start recording", error)
+            showCameraMessage(R.string.video_failed)
+        }
+        updateShutter()
+    }
+
+    private fun stopVideo() {
+        val active = recording ?: return
+        if (finishingVideo) return
+        finishingVideo = true
+        active.stop()
+        showViewfinderStatus()
+        updateShutter()
+    }
+
+    private fun finishVideo(event: VideoRecordEvent.Finalize) {
+        recording = null
+        finishingVideo = false
+        val saved = event.outputResults.outputUri != Uri.EMPTY &&
+            event.recordingStats.recordedDurationNanos > 0 &&
+            (event.error == VideoRecordEvent.Finalize.ERROR_NONE ||
+                event.error == VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE)
+        if (!saved) Log.w("AcuityCamera", "Recording failed with error ${event.error}", event.cause)
+        if (!isDestroyed) {
+            showViewfinderStatus()
+            updateShutter()
+            showCameraMessage(if (saved) R.string.video_saved else R.string.video_failed)
+        }
     }
 
     private fun showSavedDimensions(uri: Uri) {
@@ -445,13 +621,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun showPhotoMessage(message: Int) {
+    private fun showCameraMessage(message: Int) {
         if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
             Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         }
     }
 
     override fun onStop() {
+        stopVideo()
         focusOverlay.setStreaming(false)
         super.onStop()
     }
@@ -459,6 +636,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         updates.close()
         analysis?.clearAnalyzer()
+        analysisExecutor.execute(liveDepth::close)
         analysisExecutor.shutdown()
         super.onDestroy()
     }

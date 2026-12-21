@@ -13,10 +13,12 @@ import android.view.View
 import android.widget.Toast
 import androidx.camera.core.Camera
 import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.FocusMeteringResult
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import com.acuityframe.app.R
 import com.acuityframe.app.detail.PhotoPoint
+import com.google.common.util.concurrent.ListenableFuture
 
 /** Shows feedback only for a user-initiated focus request. */
 internal class FocusOverlay(context: Context, attrs: AttributeSet) : View(context, attrs) {
@@ -28,6 +30,9 @@ internal class FocusOverlay(context: Context, attrs: AttributeSet) : View(contex
     private var preview: PreviewView? = null
     private var camera: Camera? = null
     var onInspect: ((PhotoPoint) -> Unit)? = null
+    var focusSize: ((PhotoPoint) -> Float)? = null
+    private var pendingFocus: ListenableFuture<FocusMeteringResult>? = null
+    var capturePending = false
     private var tap: PointF? = null
     private var marker: PointF? = null
     private var requestId = 0L
@@ -62,6 +67,7 @@ internal class FocusOverlay(context: Context, attrs: AttributeSet) : View(contex
 
     fun clear() {
         requestId++
+        pendingFocus = null
         tap = null
         removeCallbacks(hideMarker)
         hideMarker.run()
@@ -69,6 +75,7 @@ internal class FocusOverlay(context: Context, attrs: AttributeSet) : View(contex
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!isEnabled) return false
+        if (capturePending) return true
         val handled = gestures.onTouchEvent(event)
         return if (tap != null) performClick() else handled
     }
@@ -88,16 +95,25 @@ internal class FocusOverlay(context: Context, attrs: AttributeSet) : View(contex
 
     private fun tapPoint(): PointF = (tap ?: PointF(width / 2f, height / 2f)).also { tap = null }
 
+    fun afterFocus(action: () -> Unit) {
+        val focus = pendingFocus
+        if (focus == null || focus.isDone) action()
+        else focus.addListener(action, ContextCompat.getMainExecutor(context))
+    }
+
     private fun focusAt(point: PointF, onComplete: (() -> Unit)? = null): Boolean {
         val preview = preview ?: return false
         val camera = camera ?: return false
-        if (!isEnabled) return false
+        if (!isEnabled || capturePending || width <= 0 || height <= 0) return false
 
-        val meteringPoint = preview.meteringPointFactory.createPoint(point.x, point.y)
-        val action = FocusMeteringAction.Builder(
-            meteringPoint,
-            FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE,
-        ).build()
+        val normalized = PhotoPoint((point.x / width).coerceIn(0f, 1f), (point.y / height).coerceIn(0f, 1f))
+        val size = focusSize?.invoke(normalized) ?: DepthFocusMap.DEFAULT_SIZE
+        val focusPoint = preview.meteringPointFactory.createPoint(point.x, point.y, size)
+        val exposurePoint = preview.meteringPointFactory.createPoint(point.x, point.y)
+        val action = FocusMeteringAction.Builder(focusPoint, FocusMeteringAction.FLAG_AF)
+            .addPoint(exposurePoint, FocusMeteringAction.FLAG_AE)
+            .disableAutoCancel()
+            .build()
         if (!camera.cameraInfo.isFocusMeteringSupported(action)) {
             if (onComplete == null) {
                 Toast.makeText(context, R.string.camera_focus_unavailable, Toast.LENGTH_SHORT).show()
@@ -115,8 +131,10 @@ internal class FocusOverlay(context: Context, attrs: AttributeSet) : View(contex
         postDelayed(hideMarker, 2000L)
 
         val future = camera.cameraControl.startFocusAndMetering(action)
+        pendingFocus = future
         future.addListener({
             if (id != requestId || !isAttachedToWindow) return@addListener
+            pendingFocus = null
             val focused = try {
                 future.get().isFocusSuccessful
             } catch (error: Exception) {
