@@ -46,3 +46,18 @@ On an Android phone, install the debug app and allow camera access. Aim the rear
 Use `adb logcat -s AcuityAttention:D` to watch selections, accepted results, and discarded results. Change a selected region between analyzed frames to test whether its in-flight result gets discarded. Exposure changes and camera motion can also trigger revisions because the tracker uses luminance. The analyzer processes at most eight frames per second and checks each result against the next analyzed frame. The log reports pixel-inspection time and decision-to-feedback delay. The latter includes the deliberate wait and does not measure camera-to-display latency. Analysis runs locally without saving preview frames.
 
 Tap **Take photo** to save a JPEG with the preview's framing. On Android 10 and newer, photos appear in the **Acuity Frame** album under **Pictures**. Android 8 and 9 require storage permission and use the system gallery's default photo location. Open the JPEG in the gallery and check that its framing and orientation match the preview and that the focus boxes are absent. The attention loop currently informs the on-screen highlight only. Auto-exposure and autofocus use CameraX defaults.
+
+## Replay the attention policies in Python
+
+Install Python 3.10 or newer and FFmpeg with `ffprobe` on your path. Run from the repository root:
+
+```sh
+python3 tools/replay_benchmark.py scene.mp4 another-scene.mp4 --budget 16 --fps 8 --trace
+python3 -m unittest discover -s tests
+```
+
+The replay passes the same frames to both policies. **Contrast and change** mirrors the Android baseline's region scores and revision checks. **Scan order** visits eligible regions in row-major order and wraps. Both see only coarse luminance samples from the same 4 × 4 grid when choosing an area. Each can spend at most the given number of closer looks per clip. A look uses source-resolution pixels from the selected region and resolves after the next analyzed frame. A changed revision consumes the look but makes the result stale. A look on the final frame remains unresolved and gets no detail credit.
+
+The JSON report gives per-policy attempts, accepted, stale, and unresolved counts. `total_detail` sums each accepted region's mean absolute difference between adjacent luminance pixels, normalized to 0–1 per look. `detail_per_attempt` divides that sum by all attempts. `first_detail_ms` is the replay time of the first accepted nonzero detail, and `detail_weighted_arrival_ms` is the average arrival time weighted by measured detail. With `--trace`, each inspection includes its zero-based region and frame indices. Times use the requested FFmpeg replay rate, which can drop or duplicate input frames, and video is analyzed in its encoded orientation.
+
+This score is a proxy for recorded spatial detail. Texture, noise, and lighting can affect it. The benchmark compares sampling policies on the same clip. It does not measure phone latency, human perception, or the effect of changing camera focus or exposure.

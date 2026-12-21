@@ -6,3 +6,4 @@ local.properties
 **/build/
 .externalNativeBuild/
 .cxx/
+__pycache__/
