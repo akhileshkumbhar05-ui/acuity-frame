@@ -10,10 +10,12 @@ import androidx.camera.view.TransformExperimental
 import androidx.camera.view.transform.ImageProxyTransformFactory
 import androidx.camera.view.transform.OutputTransform
 import com.acuityframe.app.attention.AttentionLoop
+import com.acuityframe.app.attention.AttentionPolicy
 import com.acuityframe.app.attention.InspectionRequest
 
 @OptIn(TransformExperimental::class)
 internal class AttentionAnalyzer(
+    private val policySource: () -> AttentionPolicy?,
     private val publish: (Frame) -> Unit,
 ) : ImageAnalysis.Analyzer {
     data class Frame(
@@ -34,6 +36,7 @@ internal class AttentionAnalyzer(
     }
     private var tracker = SceneTracker()
     private var attention = AttentionLoop()
+    private var activePolicy: AttentionPolicy? = null
     private var lastAnalysis = -1L
     private var completion: Inspection? = null
     private var highlight: InspectionRequest? = null
@@ -43,12 +46,17 @@ internal class AttentionAnalyzer(
         try {
             val now = SystemClock.elapsedRealtime()
             if (lastAnalysis >= 0 && now - lastAnalysis < 125) return
-            if (lastAnalysis >= 0 && now - lastAnalysis > 1000) {
-                completion?.let { Log.d(TAG, "discarded region=${it.request.trackId} after analysis gap") }
+            val policy = policySource()
+            val policyChanged = policy !== activePolicy
+            val analysisGap = lastAnalysis >= 0 && now - lastAnalysis > 1000
+            if (policyChanged || analysisGap) {
+                completion?.let { Log.d(TAG, "discarded region=${it.request.trackId} after attention reset") }
                 tracker = SceneTracker()
-                attention = AttentionLoop()
+                attention = if (policy == null) AttentionLoop() else AttentionLoop(policy)
+                activePolicy = policy
                 completion = null
                 highlight = null
+                Log.d(TAG, if (policy == null) "policy=baseline" else "policy=learned")
             }
             lastAnalysis = now
             analyzeFrame(image)

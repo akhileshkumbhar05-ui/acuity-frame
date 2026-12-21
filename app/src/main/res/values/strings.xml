@@ -14,4 +14,10 @@
     <string name="photo_failed">Couldn’t save photo</string>
     <string name="photo_unavailable">Photo capture is unavailable with live analysis on this camera</string>
     <string name="photo_storage_needed">Allow storage access to save photos to the gallery</string>
+    <string name="policy_choose">Attention policy</string>
+    <string name="policy_use_baseline">Use baseline</string>
+    <string name="policy_import">Import learned policy</string>
+    <string name="policy_baseline">Policy: Baseline</string>
+    <string name="policy_learned">Policy: Learned</string>
+    <string name="policy_invalid">Couldn’t read this attention policy</string>
 </resources>

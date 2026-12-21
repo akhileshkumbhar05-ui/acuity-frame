@@ -45,7 +45,7 @@ class Result:
     detail: float | None = None
 
 
-Policy = Callable[[list[Region]], Region]
+Policy = Callable[[list[Region]], Region | None]
 
 
 class SceneTracker:
@@ -159,8 +159,8 @@ class Replay:
         if self.spent >= self.budget:
             return
         candidates = [region for region in regions if self.inspected.get(region.index) != region.revision]
-        if candidates:
-            selected = self.policy(candidates)
+        selected = self.policy(candidates) if candidates else None
+        if selected is not None:
             self.pending = Inspection(selected, index, measure(selected.bounds))
             self.spent += 1
 

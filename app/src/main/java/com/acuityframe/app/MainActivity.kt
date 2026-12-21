@@ -2,6 +2,7 @@ package com.acuityframe.app
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.AlertDialog
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -35,9 +36,12 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnLayout
 import androidx.lifecycle.Lifecycle
+import com.acuityframe.app.attention.LearnedAttentionPolicy
+import com.acuityframe.app.attention.PolicyDocument
 import com.acuityframe.app.camera.AttentionAnalyzer
 import com.acuityframe.app.camera.AttentionOverlay
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 
 @OptIn(TransformExperimental::class)
 class MainActivity : ComponentActivity() {
@@ -47,6 +51,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var status: TextView
     private lateinit var permissionButton: Button
     private lateinit var shutterButton: Button
+    private lateinit var policyButton: Button
+    private val selectedPolicy = AtomicReference<LearnedAttentionPolicy?>()
+    private var policyDocument: String? = null
     private var analysis: ImageAnalysis? = null
     private var photoCapture: ImageCapture? = null
     private var savingPhoto = false
@@ -60,6 +67,10 @@ class MainActivity : ComponentActivity() {
         if (granted) takePhoto() else showPhotoMessage(R.string.photo_storage_needed)
     }
 
+    private val choosePolicyFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importPolicy(uri)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -69,6 +80,11 @@ class MainActivity : ComponentActivity() {
         permissionButton = findViewById(R.id.camera_permission)
         shutterButton = findViewById(R.id.camera_shutter)
         shutterButton.setOnClickListener { takePhoto() }
+        policyButton = findViewById(R.id.camera_policy)
+        policyButton.setOnClickListener { showPolicyChoices() }
+        savedInstanceState?.getString("policyDocument")?.let { text ->
+            applyPolicy(text, PolicyDocument.parse(text))
+        }
         previewView.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         previewView.previewStreamState.observe(this) { updateShutter() }
         permissionRequested = savedInstanceState?.getBoolean("cameraPermissionRequested") ?: false
@@ -100,7 +116,48 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("cameraPermissionRequested", permissionRequested)
+        outState.putString("policyDocument", policyDocument)
         super.onSaveInstanceState(outState)
+    }
+
+    private fun showPolicyChoices() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.policy_choose)
+            .setItems(arrayOf(getString(R.string.policy_use_baseline), getString(R.string.policy_import))) { _, item ->
+                if (item == 0) applyPolicy(null, null) else choosePolicyFile.launch(arrayOf("*/*"))
+            }
+            .show()
+    }
+
+    private fun importPolicy(uri: Uri) {
+        policyButton.isEnabled = false
+        analysisExecutor.execute {
+            try {
+                val text = checkNotNull(contentResolver.openInputStream(uri)).use(PolicyDocument::read)
+                val policy = PolicyDocument.parse(text)
+                runOnUiThread {
+                    if (!isDestroyed) {
+                        applyPolicy(text, policy)
+                        policyButton.isEnabled = true
+                    }
+                }
+            } catch (error: Exception) {
+                Log.w("AcuityCamera", "Could not import attention policy", error)
+                runOnUiThread {
+                    if (!isDestroyed) {
+                        policyButton.isEnabled = true
+                        Toast.makeText(this, R.string.policy_invalid, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun applyPolicy(text: String?, policy: LearnedAttentionPolicy?) {
+        policyDocument = text
+        selectedPolicy.set(policy)
+        policyButton.setText(if (policy == null) R.string.policy_baseline else R.string.policy_learned)
+        overlay.update(null)
     }
 
     private fun showPermission() {
@@ -167,12 +224,13 @@ class MainActivity : ComponentActivity() {
             showPhotoMessage(R.string.photo_unavailable)
         }
         analysis = imageAnalysis
-        imageAnalysis.setAnalyzer(analysisExecutor, AttentionAnalyzer { frame ->
+        imageAnalysis.setAnalyzer(analysisExecutor, AttentionAnalyzer(selectedPolicy::get) { frame ->
             runOnUiThread {
                 if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) showFrame(frame)
             }
         })
         status.setText(R.string.camera_scanning)
+        policyButton.visibility = View.VISIBLE
         updateShutter()
     }
 

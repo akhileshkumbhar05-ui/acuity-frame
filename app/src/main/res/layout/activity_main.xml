@@ -41,6 +41,14 @@
             android:textColor="#FFFFFF" />
 
         <Button
+            android:id="@+id/camera_policy"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/policy_baseline"
+            android:visibility="gone" />
+
+        <Button
             android:id="@+id/camera_shutter"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

@@ -23,6 +23,8 @@ data class AttentionCandidate(
     val confidence: Float,
 )
 
+internal fun AttentionCandidate.priority(): Float = relevance * (1f - confidence)
+
 fun interface AttentionPolicy {
     /** Return a candidate's track ID, or null to hold. */
     fun select(candidates: List<AttentionCandidate>): String?
@@ -37,7 +39,7 @@ class InspectionRequest internal constructor(val trackId: String, val revision: 
  */
 class AttentionLoop(
     private val policy: AttentionPolicy = AttentionPolicy { candidates ->
-        candidates.maxByOrNull { it.relevance * (1f - it.confidence) }?.trackId
+        candidates.maxByOrNull(AttentionCandidate::priority)?.trackId
     },
 ) {
     private data class RegionMemory(

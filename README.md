@@ -61,3 +61,25 @@ The replay passes the same frames to both policies. **Contrast and change** mirr
 The JSON report gives per-policy attempts, accepted, stale, and unresolved counts. `total_detail` sums each accepted region's mean absolute difference between adjacent luminance pixels, normalized to 0–1 per look. `detail_per_attempt` divides that sum by all attempts. `first_detail_ms` is the replay time of the first accepted nonzero detail, and `detail_weighted_arrival_ms` is the average arrival time weighted by measured detail. With `--trace`, each inspection includes its zero-based region and frame indices. Times use the requested FFmpeg replay rate, which can drop or duplicate input frames, and video is analyzed in its encoded orientation.
 
 This score is a proxy for recorded spatial detail. Texture, noise, and lighting can affect it. The benchmark compares sampling policies on the same clip. It does not measure phone latency, human perception, or the effect of changing camera focus or exposure.
+
+## Train a policy and try it on Android
+
+Record separate clips for training and evaluation. Use different scenes or recording sessions for the evaluation clips. The trainer rejects identical files, but only you can keep different takes of the same scene out of both sets.
+
+```sh
+python3 -m tools.train_attention \
+  --train desk.mp4 outdoors.mp4 \
+  --eval shop.mp4 hallway.mp4 \
+  --budget 16 --model acuity-policy.json
+```
+
+The trainer learns a small table by running repeated episodes on the training clips. At each decision it can inspect the current priority region, inspect the region with the strongest coarse texture, or wait. Accepted detail earns a reward, and attempts and waits carry small costs. A stale or unresolved look spends budget and earns no detail. The exported table uses the baseline action in unfamiliar states. JSON output compares the learned policy with both baselines on the evaluation clips at the same look budget. Replay samples at 8 FPS and uses up to the first 96 analyzed frames per clip by default. Change the clip window with `--max-frames`.
+
+To try the exported policy on a phone:
+
+1. Build and install the debug APK. Enable USB debugging and use `./gradlew :app:installDebug`, or install the debug APK directly on the phone.
+2. Copy `acuity-policy.json` to **Downloads**, for example with `adb push acuity-policy.json /sdcard/Download/`.
+3. Open Acuity Frame, grant camera access, and tap **Policy: Baseline → Import learned policy**. Select the JSON file. The button changes to **Policy: Learned**.
+4. Point the phone at a scene with both quiet and detailed areas, then move something into view. Compare the green attention box with **Policy: Learned → Use baseline**. Use `adb logcat -s AcuityAttention:D` to see policy switches, selections, and stale results.
+
+A fresh launch uses the baseline. The live preview is a qualitative check of policy decisions. The fixed look budget applies to the offline comparison. The imported policy changes the inspection overlay and leaves the camera's focus, exposure, and saved photos under the usual capture pipeline.
