@@ -41,7 +41,7 @@ Run the attention tests with `./gradlew :app:testDebugUnitTest`.
 
 ## Try the live preview
 
-On an Android phone, install the debug app and allow camera access. Aim the rear camera at a scene with no people, such as a textured book against a blank wall. The green box marks the selected region. Move the book or pan the camera to see attention shift as the scene changes. Boxes mark areas of the image. Individual objects can span multiple regions, and multiple objects can share a region.
+On an Android phone, install the debug app and allow camera access. Aim the rear camera at a scene with no people, such as a textured book against a blank wall. The green box holds its position across rapid inspections and switches when a clearly more relevant region is selected. The logs still show every inspection. Move the book or pan the camera to see attention shift as the scene changes. Boxes mark areas of the image. Individual objects can span multiple regions, and multiple objects can share a region.
 
 Use `adb logcat -s AcuityAttention:D` to watch selections, accepted results, and discarded results. Change a selected region between analyzed frames to test whether its in-flight result gets discarded. Exposure changes and camera motion can also trigger revisions because the tracker uses luminance. The analyzer processes at most eight frames per second and checks each result against the next analyzed frame. The log reports pixel-inspection time and decision-to-feedback delay. The latter includes the deliberate wait and does not measure camera-to-display latency. Analysis runs locally without saving preview frames.
 

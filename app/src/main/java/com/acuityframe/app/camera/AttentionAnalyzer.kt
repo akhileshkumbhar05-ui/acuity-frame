@@ -39,8 +39,7 @@ internal class AttentionAnalyzer(
     private var activePolicy: AttentionPolicy? = null
     private var lastAnalysis = -1L
     private var completion: Inspection? = null
-    private var highlight: InspectionRequest? = null
-    private var highlightTime = 0L
+    private var highlight = AttentionHighlight()
 
     override fun analyze(image: ImageProxy) {
         try {
@@ -55,11 +54,11 @@ internal class AttentionAnalyzer(
                 attention = if (policy == null) AttentionLoop() else AttentionLoop(policy)
                 activePolicy = policy
                 completion = null
-                highlight = null
+                highlight = AttentionHighlight()
                 Log.d(TAG, if (policy == null) "policy=baseline" else "policy=learned")
             }
             lastAnalysis = now
-            analyzeFrame(image)
+            analyzeFrame(image, now)
         } catch (error: RuntimeException) {
             Log.w(TAG, "Could not analyze camera frame", error)
         } finally {
@@ -67,7 +66,7 @@ internal class AttentionAnalyzer(
         }
     }
 
-    private fun analyzeFrame(image: ImageProxy) {
+    private fun analyzeFrame(image: ImageProxy, now: Long) {
         if (image.cropRect.isEmpty) return
         val luma = LumaFrame(image)
         val regions = tracker.update(luma.width, luma.height, luma::sample)
@@ -90,28 +89,22 @@ internal class AttentionAnalyzer(
             )
         }
 
-        if (request != null) {
-            val region = regions.first { it.observation.trackId == request.trackId }
+        val requested = request?.let { selected -> regions.first { it.observation.trackId == selected.trackId } }
+        if (request != null && requested != null) {
             val requestedAt = SystemClock.elapsedRealtime()
             val started = SystemClock.elapsedRealtimeNanos()
             try {
-                val detail = luma.inspect(region.bounds)
+                val detail = luma.inspect(requested.bounds)
                 completion = Inspection(request, detail, SystemClock.elapsedRealtimeNanos() - started, requestedAt)
             } catch (error: RuntimeException) {
                 attention.complete(request, null)
                 throw error
             }
-            highlight = request
-            highlightTime = requestedAt
             Log.d(TAG, "selected region=${request.trackId} revision=${request.revision}")
         }
 
-        val selected = highlight?.takeIf { SystemClock.elapsedRealtime() - highlightTime < 650 }?.let { current ->
-            regions.firstOrNull {
-                it.observation.trackId == current.trackId && it.observation.revision == current.revision
-            }?.bounds?.let { (left, top, right, bottom) ->
-                RectF(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat())
-            }
+        val selected = highlight.update(now, regions, requested)?.let { (left, top, right, bottom) ->
+            RectF(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat())
         }
         publish(Frame(transformFactory.getOutputTransform(image), selected))
     }

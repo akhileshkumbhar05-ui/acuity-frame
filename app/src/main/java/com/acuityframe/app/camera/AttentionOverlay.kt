@@ -14,6 +14,7 @@ internal class AttentionOverlay(context: Context, attrs: AttributeSet) : View(co
     private var selected: RectF? = null
 
     fun update(selected: RectF?) {
+        if (this.selected == selected) return
         this.selected = selected
         invalidate()
     }
