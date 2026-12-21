@@ -83,3 +83,22 @@ To try the exported policy on a phone:
 4. Point the phone at a scene with both quiet and detailed areas, then move something into view. Compare the green attention box with **Policy: Learned → Use baseline**. Use `adb logcat -s AcuityAttention:D` to see policy switches, selections, and stale results.
 
 A fresh launch uses the baseline. The live preview is a qualitative check of policy decisions. The fixed look budget applies to the offline comparison. The imported policy changes the inspection overlay and leaves the camera's focus, exposure, and saved photos under the usual capture pipeline.
+
+## In-app Android updates
+
+Install a build that includes the updater once. The app checks the repository’s Android update feed when it opens. **Check for updates** runs a check immediately. When a newer build is available, tap **Download update**. The first time, Android may ask you to allow installs from Acuity Frame. Return to the app and confirm the installation in Android's package installer.
+
+The updater reads `acuity-frame-update.json` from the public `android-updates` branch and downloads `acuity-frame.apk` from the corresponding `android-VERSION_CODE` tag. The branch and tag are published together. The app validates the downloaded APK's size, SHA-256, package, version, and signing certificate before handing it to Android.
+
+### Publish updates from main
+
+The GitHub Actions release workflow publishes builds after Android changes land on `main`. A repository administrator must first configure `ACUITY_UPDATE_KEYSTORE` and `ACUITY_UPDATE_KEYSTORE_PASSWORD` as repository Actions secrets. Create the password-protected PKCS#12 keystore with alias `acuity-frame`, reusing the signing key and certificate of the APKs being updated. Importing that existing key into a new keystore preserves compatibility. Keep a secure backup of the key.
+
+From a trusted terminal with GitHub Actions secrets access, set the secrets without printing their values:
+
+```sh
+base64 < acuity-signing.p12 | gh secret set ACUITY_UPDATE_KEYSTORE --repo akhileshkumbhar05-ui/acuity-frame
+gh secret set ACUITY_UPDATE_KEYSTORE_PASSWORD --repo akhileshkumbhar05-ui/acuity-frame
+```
+
+After setting the secrets, run **Publish Android update** once from the repository's **Actions** tab on `main`. Releases require a strictly increasing version code. For manual releases, build with `-PacuityVersionCode=VERSION_CODE`, sign the APK with the existing app key, and run `tools/publish_android_update.sh VERSION_CODE path/to/signed.apk` with `ANDROID_HOME` set. Android requires the same signing certificate for an in-place update.

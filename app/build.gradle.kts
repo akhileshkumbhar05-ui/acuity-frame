@@ -13,7 +13,7 @@ android {
         applicationId = "com.acuityframe.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
+        versionCode = providers.gradleProperty("acuityVersionCode").map(String::toInt).getOrElse(2)
         versionName = "0.1.0"
     }
 

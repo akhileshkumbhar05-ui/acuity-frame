@@ -40,12 +40,14 @@ import com.acuityframe.app.attention.LearnedAttentionPolicy
 import com.acuityframe.app.attention.PolicyDocument
 import com.acuityframe.app.camera.AttentionAnalyzer
 import com.acuityframe.app.camera.AttentionOverlay
+import com.acuityframe.app.update.UpdateController
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 
 @OptIn(TransformExperimental::class)
 class MainActivity : ComponentActivity() {
     private val analysisExecutor = Executors.newSingleThreadExecutor()
+    private lateinit var updates: UpdateController
     private lateinit var previewView: PreviewView
     private lateinit var overlay: AttentionOverlay
     private lateinit var status: TextView
@@ -73,6 +75,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        updates = UpdateController(this)
         setContentView(R.layout.activity_main)
         previewView = findViewById(R.id.camera_preview)
         overlay = findViewById(R.id.attention_overlay)
@@ -80,6 +83,7 @@ class MainActivity : ComponentActivity() {
         permissionButton = findViewById(R.id.camera_permission)
         shutterButton = findViewById(R.id.camera_shutter)
         shutterButton.setOnClickListener { takePhoto() }
+        findViewById<Button>(R.id.check_updates).setOnClickListener { updates.check(manual = true) }
         policyButton = findViewById(R.id.camera_policy)
         policyButton.setOnClickListener { showPolicyChoices() }
         savedInstanceState?.getString("policyDocument")?.let { text ->
@@ -107,6 +111,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        updates.check()
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             startCamera()
         } else {
@@ -306,6 +311,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        updates.close()
         analysis?.clearAnalyzer()
         analysisExecutor.shutdown()
         super.onDestroy()

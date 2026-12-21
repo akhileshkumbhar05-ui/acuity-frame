@@ -20,4 +20,12 @@
     <string name="policy_baseline">Policy: Baseline</string>
     <string name="policy_learned">Policy: Learned</string>
     <string name="policy_invalid">Couldn’t read this attention policy</string>
+    <string name="update_check">Check for updates</string>
+    <string name="update_available">Acuity Frame update available</string>
+    <string name="update_message">Download the new version and confirm installation when Android asks.</string>
+    <string name="update_download">Download update</string>
+    <string name="update_downloading">Downloading update…</string>
+    <string name="update_current">No newer release available</string>
+    <string name="update_failed">Couldn’t check or install the update</string>
+    <string name="update_install_permission">Allow Acuity Frame to install updates in Android settings</string>
 </resources>
