@@ -29,3 +29,11 @@ gradle/wrapper/                           Pinned Gradle distribution
 ```
 
 Keep the app in one module while the project is small. As features take shape, the source tree can grow to include camera capture, visual analysis, and experiments for evaluating capture behavior. Camera access, computer vision, and learning are future work.
+
+## Attention and scene memory
+
+`AttentionLoop` is the first camera-independent component. A future vision tracker will provide stable region IDs, revisions, relevance, and confidence from the wide preview. The loop requests a closer inspection of one region at a time and remembers the returned confidence until the region changes or leaves the frame. An inspection can complete during a later frame if the same revision is still visible.
+
+The default policy prioritizes relevance multiplied by uncertainty. It is a deterministic baseline for experiments with alternative policies. The loop currently tracks confidence in detail and has no access to image pixels. Camera integration, confidence calibration, and a learned policy remain future work.
+
+Run the attention tests with `./gradlew :app:testDebugUnitTest`.
