@@ -1,0 +1,139 @@
+package com.acuityframe.app.detail
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.util.Log
+import android.view.View
+import android.widget.Button
+import android.widget.ImageView
+import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import com.acuityframe.app.R
+import java.io.File
+import java.util.concurrent.Executors
+
+class PhotoReviewActivity : ComponentActivity() {
+    private val decoder = Executors.newSingleThreadExecutor()
+    private lateinit var overview: PhotoTapView
+    private lateinit var detail: ImageView
+    private lateinit var panel: View
+    private lateinit var instruction: TextView
+    private var temporaryFile: File? = null
+    private var reader: PhotoPixels? = null
+    @Volatile private var selectionId = 0
+    private var selected: PhotoPoint? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_photo_review)
+        overview = findViewById(R.id.review_overview)
+        detail = findViewById(R.id.review_detail)
+        panel = findViewById(R.id.review_panel)
+        instruction = findViewById(R.id.review_instruction)
+        findViewById<Button>(R.id.review_back).setOnClickListener { finish() }
+        findViewById<Button>(R.id.review_close_detail).setOnClickListener {
+            selectionId++
+            selected = null
+            panel.visibility = View.GONE
+            instruction.visibility = View.VISIBLE
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.review_root)) { view, insets ->
+            val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            insets
+        }
+        overview.onPhotoPoint = ::showDetail
+
+        val uri = intent.data
+        val name = intent.getStringExtra(TEMPORARY_NAME)
+        temporaryFile = name?.takeIf { it.matches(Regex("acuity-detail-[0-9-]+\\.jpg")) }
+            ?.let { File(detailDirectory(this), it) }
+        if (temporaryFile == null && uri == null) {
+            instruction.setText(R.string.detail_load_failed)
+            return
+        }
+
+        val coordinateSource = savedInstanceState ?: intent.extras
+        val initial = coordinateSource?.takeIf { it.containsKey(DETAIL_X) && it.containsKey(DETAIL_Y) }?.let {
+            PhotoPoint(it.getFloat(DETAIL_X), it.getFloat(DETAIL_Y))
+        }
+        val file = temporaryFile
+        val maxEdge = resources.displayMetrics.let { maxOf(it.widthPixels, it.heightPixels).coerceAtMost(2048) }
+        decoder.execute {
+            try {
+                val source = PhotoPixels {
+                    if (file != null) file.inputStream() else checkNotNull(contentResolver.openInputStream(checkNotNull(uri)))
+                }
+                val bitmap = source.overview(maxEdge)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    reader = source
+                    overview.setImageBitmap(bitmap)
+                    if (initial != null) showDetail(initial)
+                }
+            } catch (error: Exception) {
+                Log.w("AcuityCamera", "Could not open photo", error)
+                runOnUiThread { if (!isDestroyed) instruction.setText(R.string.detail_load_failed) }
+            }
+        }
+    }
+
+    private fun showDetail(point: PhotoPoint) {
+        val source = reader ?: return
+        val id = ++selectionId
+        decoder.execute {
+            if (id != selectionId) return@execute
+            val result = runCatching { source.detail(point) }
+            runOnUiThread {
+                if (id != selectionId || isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { bitmap ->
+                    selected = point
+                    detail.setImageBitmap(bitmap)
+                    panel.visibility = View.VISIBLE
+                    instruction.visibility = View.GONE
+                }.onFailure { error ->
+                    Log.w("AcuityCamera", "Could not show original detail", error)
+                    panel.visibility = View.GONE
+                    instruction.setText(R.string.detail_load_failed)
+                    instruction.visibility = View.VISIBLE
+                }
+            }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        selected?.let {
+            outState.putFloat(DETAIL_X, it.x)
+            outState.putFloat(DETAIL_Y, it.y)
+        }
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onDestroy() {
+        selectionId++
+        if (isFinishing) temporaryFile?.let { file -> decoder.execute { file.delete() } }
+        decoder.shutdown()
+        super.onDestroy()
+    }
+
+    internal companion object {
+        private const val TEMPORARY_NAME = "temporaryDetailName"
+        private const val DETAIL_X = "detailX"
+        private const val DETAIL_Y = "detailY"
+
+        fun detailDirectory(context: Context): File = File(context.cacheDir, "photo-detail")
+
+        fun savedPhoto(context: Context, uri: Uri): Intent =
+            Intent(context, PhotoReviewActivity::class.java).setData(uri)
+
+        fun previewDetail(context: Context, file: File, point: PhotoPoint): Intent =
+            Intent(context, PhotoReviewActivity::class.java)
+                .putExtra(TEMPORARY_NAME, file.name)
+                .putExtra(DETAIL_X, point.x)
+                .putExtra(DETAIL_Y, point.y)
+    }
+}

@@ -6,7 +6,7 @@
     <string name="camera_permission_needed">Camera access is needed for the live preview</string>
     <string name="camera_starting">Starting camera…</string>
     <string name="camera_unavailable">Camera unavailable</string>
-    <string name="camera_tap_to_focus">Tap to focus</string>
+    <string name="camera_tap_to_focus">Tap to focus · Hold for detail</string>
     <string name="camera_focus_unavailable">Tap to focus is unavailable on this camera</string>
     <string name="photo_take">Take photo</string>
     <string name="photo_saving">Saving photo…</string>
@@ -37,4 +37,10 @@
     <string name="depth_unsupported">Live depth is unavailable on this phone</string>
     <string name="depth_services_needed">Depth Lab needs Google Play Services for AR</string>
     <string name="depth_camera_failed">Couldn’t start the depth camera</string>
+    <string name="review_open">Review photo</string>
+    <string name="review_overview">Photo overview</string>
+    <string name="review_instruction">Tap an area to inspect its detail</string>
+    <string name="review_detail">Original detail</string>
+    <string name="review_close_detail">Close detail</string>
+    <string name="detail_load_failed">Couldn’t open photo detail</string>
 </resources>

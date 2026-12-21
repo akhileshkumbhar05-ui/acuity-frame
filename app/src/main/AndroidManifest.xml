@@ -26,6 +26,7 @@
         </provider>
         <meta-data android:name="com.google.ar.core" android:value="optional" />
         <activity android:name=".depth.DepthLabActivity" android:exported="false" />
+        <activity android:name=".detail.PhotoReviewActivity" android:exported="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true">

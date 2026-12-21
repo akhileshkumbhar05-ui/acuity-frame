@@ -49,6 +49,12 @@ Tap **Take photo** to save a JPEG with the preview's framing. On Android 10 and 
 
 The app first requests a higher-detail preview and high-resolution JPEG while keeping the same viewfinder framing. If the camera cannot run that stream combination, it retries with a standard preview and then with standard capture settings. The photo confirmation shows the actual JPEG dimensions. Compare original gallery files from the same position and with matched framing. Tap the text before each shot and compare the smallest readable line at the same display size. Resolution shows how many pixels were saved. Legibility also depends on focus, motion, and interference when photographing a screen.
 
+### Inspect original photo detail
+
+After a shot, tap **Review photo**, then tap an area in the photo. The view keeps the original composition and shows the selected patch in an **Original detail** panel, decoded directly from the JPEG. Use **Close detail** to reveal the full photo again. If there is no recent photo in the current session, **Review photo** opens the Android picker for an existing JPEG.
+
+While camera preview is active, press and hold on an area. Acuity Frame focuses there and takes a temporary still for the same detail view. The temporary frame is kept out of the gallery and removed when you leave the review.
+
 ## Replay the attention policies in Python
 
 Install Python 3.10 or newer and FFmpeg with `ffprobe` on your path. Run from the repository root:

@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/review_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <com.acuityframe.app.detail.PhotoTapView
+        android:id="@+id/review_overview"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="true"
+        android:contentDescription="@string/review_overview"
+        android:focusable="true"
+        android:scaleType="fitCenter" />
+
+    <Button
+        android:id="@+id/review_back"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|start"
+        android:layout_margin="12dp"
+        android:text="@string/depth_back" />
+
+    <TextView
+        android:id="@+id/review_instruction"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_margin="16dp"
+        android:background="#E810161D"
+        android:padding="12dp"
+        android:text="@string/review_instruction"
+        android:textColor="#FFFFFF" />
+
+    <LinearLayout
+        android:id="@+id/review_panel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:background="#F210161D"
+        android:orientation="vertical"
+        android:padding="12dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/review_detail"
+                android:textColor="#FFFFFF" />
+
+            <Button
+                android:id="@+id/review_close_detail"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/review_close_detail" />
+
+        </LinearLayout>
+
+        <ImageView
+            android:id="@+id/review_detail"
+            android:layout_width="match_parent"
+            android:layout_height="180dp"
+            android:contentDescription="@string/review_detail"
+            android:scaleType="fitCenter" />
+
+    </LinearLayout>
+
+</FrameLayout>

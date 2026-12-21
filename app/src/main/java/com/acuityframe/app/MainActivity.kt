@@ -42,7 +42,11 @@ import com.acuityframe.app.attention.PolicyDocument
 import com.acuityframe.app.camera.AttentionAnalyzer
 import com.acuityframe.app.camera.FocusOverlay
 import com.acuityframe.app.depth.DepthLabActivity
+import com.acuityframe.app.detail.PhotoPoint
+import com.acuityframe.app.detail.PhotoReviewActivity
 import com.acuityframe.app.update.UpdateController
+import java.io.File
+import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 
@@ -63,6 +67,8 @@ class MainActivity : ComponentActivity() {
     private var analysis: ImageAnalysis? = null
     private var photoCapture: ImageCapture? = null
     private var savingPhoto = false
+    private var lastPhoto: Uri? = null
+    private var frontCamera = false
     private var startingCamera = false
     private var permissionRequested = false
 
@@ -71,6 +77,10 @@ class MainActivity : ComponentActivity() {
     }
     private val requestPhotoStorage = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) takePhoto() else showPhotoMessage(R.string.photo_storage_needed)
+    }
+
+    private val chooseReviewPhoto = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) startActivity(PhotoReviewActivity.savedPhoto(this, uri))
     }
 
     private val choosePolicyFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -87,6 +97,13 @@ class MainActivity : ComponentActivity() {
         permissionButton = findViewById(R.id.camera_permission)
         shutterButton = findViewById(R.id.camera_shutter)
         shutterButton.setOnClickListener { takePhoto() }
+        focusOverlay.onInspect = ::capturePreviewDetail
+        lastPhoto = savedInstanceState?.getString("lastPhoto")?.let(Uri::parse)
+        findViewById<Button>(R.id.review_photo).setOnClickListener {
+            val uri = lastPhoto
+            if (uri == null) chooseReviewPhoto.launch(arrayOf("image/jpeg"))
+            else if (!savingPhoto) startActivity(PhotoReviewActivity.savedPhoto(this, uri))
+        }
         depthButton = findViewById(R.id.open_depth_lab)
         depthButton.setOnClickListener { openDepthLab() }
         findViewById<Button>(R.id.check_updates).setOnClickListener { updates.check(manual = true) }
@@ -133,6 +150,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("cameraPermissionRequested", permissionRequested)
         outState.putString("policyDocument", policyDocument)
+        outState.putString("lastPhoto", lastPhoto?.toString())
         super.onSaveInstanceState(outState)
     }
 
@@ -282,6 +300,7 @@ class MainActivity : ComponentActivity() {
                     showPhotoMessage(R.string.photo_unavailable)
                 }
             }
+        frontCamera = selector == CameraSelector.DEFAULT_FRONT_CAMERA
         focusOverlay.bind(previewView, camera)
         cameraProvider = provider
         analysis = imageAnalysis
@@ -306,10 +325,51 @@ class MainActivity : ComponentActivity() {
 
     private fun updateShutter() {
         depthButton.isEnabled = !savingPhoto
+        findViewById<Button>(R.id.review_photo).isEnabled = !savingPhoto
         shutterButton.visibility = if (photoCapture == null) View.GONE else View.VISIBLE
         shutterButton.isEnabled = !savingPhoto &&
             previewView.previewStreamState.value == PreviewView.StreamState.STREAMING
         shutterButton.setText(if (savingPhoto) R.string.photo_saving else R.string.photo_take)
+    }
+
+    private fun capturePreviewDetail(point: PhotoPoint) {
+        val capture = photoCapture ?: return
+        if (!shutterButton.isEnabled || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        val directory = PhotoReviewActivity.detailDirectory(this)
+        val file = try {
+            if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Could not create detail cache")
+            File.createTempFile("acuity-detail-", ".jpg", directory)
+        } catch (error: IOException) {
+            Log.w("AcuityCamera", "Could not create detail frame", error)
+            showPhotoMessage(R.string.detail_load_failed)
+            return
+        }
+        val metadata = ImageCapture.Metadata().apply { isReversedHorizontal = frontCamera }
+        val output = ImageCapture.OutputFileOptions.Builder(file).setMetadata(metadata).build()
+        previewView.display?.let { capture.targetRotation = it.rotation }
+        savingPhoto = true
+        updateShutter()
+        capture.takePicture(output, ContextCompat.getMainExecutor(this), object : ImageCapture.OnImageSavedCallback {
+            override fun onImageSaved(result: ImageCapture.OutputFileResults) {
+                if (isFinishing || isDestroyed) {
+                    file.delete()
+                    return
+                }
+                savingPhoto = false
+                updateShutter()
+                if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                    startActivity(PhotoReviewActivity.previewDetail(this@MainActivity, file, point))
+                } else {
+                    file.delete()
+                }
+            }
+
+            override fun onError(error: ImageCaptureException) {
+                file.delete()
+                Log.w("AcuityCamera", "Could not capture detail frame", error)
+                finishPhotoSave(getString(R.string.detail_load_failed))
+            }
+        })
     }
 
     private fun takePhoto() {
@@ -342,6 +402,7 @@ class MainActivity : ComponentActivity() {
             override fun onImageSaved(result: ImageCapture.OutputFileResults) {
                 if (isDestroyed) return
                 val uri = result.savedUri
+                if (uri != null) lastPhoto = uri
                 if (uri == null) {
                     finishPhotoSave(getString(R.string.photo_saved))
                 } else {
