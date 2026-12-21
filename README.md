@@ -1,6 +1,6 @@
 # Acuity Frame
 
-Acuity Frame is an Android camera project inspired by how the eyes and brain work together to perceive a scene. This starter contains a launchable Kotlin app with one screen.
+Acuity Frame is an Android camera project inspired by how the eyes and brain work together to perceive a scene. The current prototype shows a live camera preview and highlights which face it chooses to inspect.
 
 ## Develop locally
 
@@ -28,12 +28,19 @@ app/
 gradle/wrapper/                           Pinned Gradle distribution
 ```
 
-Keep the app in one module while the project is small. As features take shape, the source tree can grow to include camera capture, visual analysis, and experiments for evaluating capture behavior. Camera access, computer vision, and learning are future work.
+The `camera` package handles the live preview, face tracking, and detail measurements. The `attention` package owns the selection policy and scene memory.
 
 ## Attention and scene memory
 
-`AttentionLoop` is the first camera-independent component. A future vision tracker will provide stable region IDs, revisions, relevance, and confidence from the wide preview. The loop requests a closer inspection of one region at a time and remembers the returned confidence until the region changes or leaves the frame. An inspection can complete during a later frame if the same revision is still visible.
+`AttentionLoop` is the first camera-independent component. The current tracker supplies region IDs and revisions from overlapping face detections. The analyzer derives relevance and an initial confidence estimate from how large a face appears in the preview. The loop requests a closer inspection of one region at a time and remembers the returned confidence until the region changes or leaves the frame. An inspection can complete during a later frame if the same revision is still visible.
 
-The default policy prioritizes relevance multiplied by uncertainty. It is a deterministic baseline for experiments with alternative policies. The loop currently tracks confidence in detail and has no access to image pixels. Camera integration, confidence calibration, and a learned policy remain future work.
+The default policy prioritizes relevance multiplied by uncertainty. It is a deterministic baseline for experiments with alternative policies. The loop tracks a detail score while the analyzer reads the selected region from the same camera frame. The score uses local luma contrasts and can be affected by noise or texture. The preview remains steady while the selected overlay changes.
 
 Run the attention tests with `./gradlew :app:testDebugUnitTest`.
+
+
+## Try the live preview
+
+On an Android phone, install the debug app and allow camera access. Aim the rear camera at two faces in good light. White boxes mark visible faces and the green box marks the region selected for inspection. A large movement or change in apparent face size revises the track. Faces that cross or disappear may get new IDs because tracking uses position and overlap.
+
+Use `adb logcat -s AcuityAttention:D` to watch selections, accepted results, and discarded results. Move a face quickly enough between analyzed frames to test whether its in-flight result gets discarded. The analyzer processes at most eight frames per second and checks each result against the next analyzed frame. The log reports pixel-inspection time and decision-to-feedback delay. The latter includes the deliberate wait and does not measure camera-to-display latency. Analysis runs locally without saving frames.
