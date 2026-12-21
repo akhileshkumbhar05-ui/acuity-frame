@@ -2,8 +2,7 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/camera_root"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="#10161D">
+    android:layout_height="match_parent">
 
     <androidx.camera.view.PreviewView
         android:id="@+id/camera_preview"
@@ -24,15 +23,32 @@
         android:text="@string/camera_permission"
         android:visibility="gone" />
 
-    <TextView
-        android:id="@+id/camera_status"
+    <LinearLayout
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|center_horizontal"
         android:layout_margin="16dp"
-        android:background="#B010161D"
-        android:paddingHorizontal="16dp"
-        android:paddingVertical="10dp"
-        android:textColor="#FFFFFF" />
+        android:gravity="center_horizontal"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/camera_status"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="#B010161D"
+            android:paddingHorizontal="16dp"
+            android:paddingVertical="10dp"
+            android:textColor="#FFFFFF" />
+
+        <Button
+            android:id="@+id/camera_shutter"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:enabled="false"
+            android:text="@string/photo_take"
+            android:visibility="gone" />
+
+    </LinearLayout>
 
 </FrameLayout>

@@ -2,21 +2,28 @@ package com.acuityframe.app
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.RectF
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Log
 import android.view.View
 import android.widget.Button
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.core.UseCaseGroup
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -39,12 +46,18 @@ class MainActivity : ComponentActivity() {
     private lateinit var overlay: AttentionOverlay
     private lateinit var status: TextView
     private lateinit var permissionButton: Button
+    private lateinit var shutterButton: Button
     private var analysis: ImageAnalysis? = null
+    private var photoCapture: ImageCapture? = null
+    private var savingPhoto = false
     private var startingCamera = false
     private var permissionRequested = false
 
     private val requestPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startCamera() else showPermission()
+    }
+    private val requestPhotoStorage = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) takePhoto() else showPhotoMessage(R.string.photo_storage_needed)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -54,7 +67,10 @@ class MainActivity : ComponentActivity() {
         overlay = findViewById(R.id.attention_overlay)
         status = findViewById(R.id.camera_status)
         permissionButton = findViewById(R.id.camera_permission)
+        shutterButton = findViewById(R.id.camera_shutter)
+        shutterButton.setOnClickListener { takePhoto() }
         previewView.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+        previewView.previewStreamState.observe(this) { updateShutter() }
         permissionRequested = savedInstanceState?.getBoolean("cameraPermissionRequested") ?: false
         permissionButton.setOnClickListener {
             if (permissionRequested && !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)) {
@@ -132,9 +148,24 @@ class MainActivity : ComponentActivity() {
             .setTargetRotation(viewport.rotation)
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .build()
-        val group = UseCaseGroup.Builder().setViewPort(viewport).addUseCase(preview)
-            .addUseCase(imageAnalysis).build()
-        provider.bindToLifecycle(this, selector, group)
+        val capture = ImageCapture.Builder()
+            .setTargetRotation(viewport.rotation)
+            .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+            .build()
+        val group = UseCaseGroup.Builder().setViewPort(viewport).addUseCase(preview).addUseCase(imageAnalysis)
+        try {
+            provider.bindToLifecycle(this, selector, group.addUseCase(capture).build())
+            photoCapture = capture
+        } catch (error: IllegalArgumentException) {
+            Log.w("AcuityCamera", "Could not bind photo capture with live analysis", error)
+            provider.unbind(capture)
+            provider.bindToLifecycle(
+                this,
+                selector,
+                UseCaseGroup.Builder().setViewPort(viewport).addUseCase(preview).addUseCase(imageAnalysis).build(),
+            )
+            showPhotoMessage(R.string.photo_unavailable)
+        }
         analysis = imageAnalysis
         imageAnalysis.setAnalyzer(analysisExecutor, AttentionAnalyzer { frame ->
             runOnUiThread {
@@ -142,6 +173,65 @@ class MainActivity : ComponentActivity() {
             }
         })
         status.setText(R.string.camera_searching)
+        updateShutter()
+    }
+
+    private fun updateShutter() {
+        shutterButton.visibility = if (photoCapture == null) View.GONE else View.VISIBLE
+        shutterButton.isEnabled = !savingPhoto &&
+            previewView.previewStreamState.value == PreviewView.StreamState.STREAMING
+        shutterButton.setText(if (savingPhoto) R.string.photo_saving else R.string.photo_take)
+    }
+
+    private fun takePhoto() {
+        val capture = photoCapture ?: return
+        if (!shutterButton.isEnabled) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPhotoStorage.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            return
+        }
+
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "AcuityFrame_${System.currentTimeMillis()}.jpg")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Acuity Frame")
+            }
+        }
+        val output = ImageCapture.OutputFileOptions.Builder(
+            contentResolver,
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            values,
+        ).build()
+        previewView.display?.let { capture.targetRotation = it.rotation }
+        savingPhoto = true
+        updateShutter()
+        capture.takePicture(output, ContextCompat.getMainExecutor(this), object : ImageCapture.OnImageSavedCallback {
+            override fun onImageSaved(result: ImageCapture.OutputFileResults) {
+                finishPhotoSave(R.string.photo_saved)
+            }
+
+            override fun onError(error: ImageCaptureException) {
+                Log.w("AcuityCamera", "Could not save photo", error)
+                finishPhotoSave(R.string.photo_failed)
+            }
+        })
+    }
+
+    private fun finishPhotoSave(message: Int) {
+        if (isDestroyed) return
+        savingPhoto = false
+        updateShutter()
+        showPhotoMessage(message)
+    }
+
+    private fun showPhotoMessage(message: Int) {
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun showFrame(frame: AttentionAnalyzer.Frame) {

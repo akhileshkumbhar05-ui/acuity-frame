@@ -9,4 +9,10 @@
     <string name="camera_searching">Looking for faces</string>
     <string name="camera_tracking">Tracking faces</string>
     <string name="camera_inspecting">Attention on face</string>
+    <string name="photo_take">Take photo</string>
+    <string name="photo_saving">Saving photo…</string>
+    <string name="photo_saved">Photo saved to gallery</string>
+    <string name="photo_failed">Couldn’t save photo</string>
+    <string name="photo_unavailable">Photo capture is unavailable with live analysis on this camera</string>
+    <string name="photo_storage_needed">Allow storage access to save photos to the gallery</string>
 </resources>
