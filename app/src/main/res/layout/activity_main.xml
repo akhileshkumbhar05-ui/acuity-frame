@@ -9,11 +9,14 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <com.acuityframe.app.camera.AttentionOverlay
-        android:id="@+id/attention_overlay"
+    <com.acuityframe.app.camera.FocusOverlay
+        android:id="@+id/focus_overlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:importantForAccessibility="no" />
+        android:clickable="true"
+        android:contentDescription="@string/camera_tap_to_focus"
+        android:enabled="false"
+        android:focusable="true" />
 
     <Button
         android:id="@+id/camera_permission"

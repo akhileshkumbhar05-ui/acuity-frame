@@ -6,7 +6,6 @@ import android.app.AlertDialog
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.RectF
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -20,7 +19,6 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.annotation.OptIn
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
@@ -29,8 +27,6 @@ import androidx.camera.core.Preview
 import androidx.camera.core.UseCaseGroup
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
-import androidx.camera.view.TransformExperimental
-import androidx.camera.view.transform.CoordinateTransform
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -39,17 +35,16 @@ import androidx.lifecycle.Lifecycle
 import com.acuityframe.app.attention.LearnedAttentionPolicy
 import com.acuityframe.app.attention.PolicyDocument
 import com.acuityframe.app.camera.AttentionAnalyzer
-import com.acuityframe.app.camera.AttentionOverlay
+import com.acuityframe.app.camera.FocusOverlay
 import com.acuityframe.app.update.UpdateController
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 
-@OptIn(TransformExperimental::class)
 class MainActivity : ComponentActivity() {
     private val analysisExecutor = Executors.newSingleThreadExecutor()
     private lateinit var updates: UpdateController
     private lateinit var previewView: PreviewView
-    private lateinit var overlay: AttentionOverlay
+    private lateinit var focusOverlay: FocusOverlay
     private lateinit var status: TextView
     private lateinit var permissionButton: Button
     private lateinit var shutterButton: Button
@@ -78,7 +73,7 @@ class MainActivity : ComponentActivity() {
         updates = UpdateController(this)
         setContentView(R.layout.activity_main)
         previewView = findViewById(R.id.camera_preview)
-        overlay = findViewById(R.id.attention_overlay)
+        focusOverlay = findViewById(R.id.focus_overlay)
         status = findViewById(R.id.camera_status)
         permissionButton = findViewById(R.id.camera_permission)
         shutterButton = findViewById(R.id.camera_shutter)
@@ -90,7 +85,12 @@ class MainActivity : ComponentActivity() {
             applyPolicy(text, PolicyDocument.parse(text))
         }
         previewView.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-        previewView.previewStreamState.observe(this) { updateShutter() }
+        previewView.previewStreamState.observe(this) { state ->
+            val streaming = state == PreviewView.StreamState.STREAMING
+            focusOverlay.setStreaming(streaming)
+            if (streaming) status.setText(R.string.camera_tap_to_focus)
+            updateShutter()
+        }
         permissionRequested = savedInstanceState?.getBoolean("cameraPermissionRequested") ?: false
         permissionButton.setOnClickListener {
             if (permissionRequested && !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)) {
@@ -162,7 +162,6 @@ class MainActivity : ComponentActivity() {
         policyDocument = text
         selectedPolicy.set(policy)
         policyButton.setText(if (policy == null) R.string.policy_baseline else R.string.policy_learned)
-        overlay.update(null)
     }
 
     private fun showPermission() {
@@ -215,9 +214,10 @@ class MainActivity : ComponentActivity() {
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
             .build()
         val group = UseCaseGroup.Builder().setViewPort(viewport).addUseCase(preview).addUseCase(imageAnalysis)
-        try {
-            provider.bindToLifecycle(this, selector, group.addUseCase(capture).build())
-            photoCapture = capture
+        val camera = try {
+            provider.bindToLifecycle(this, selector, group.addUseCase(capture).build()).also {
+                photoCapture = capture
+            }
         } catch (error: IllegalArgumentException) {
             Log.w("AcuityCamera", "Could not bind photo capture with live analysis", error)
             provider.unbind(capture)
@@ -225,16 +225,11 @@ class MainActivity : ComponentActivity() {
                 this,
                 selector,
                 UseCaseGroup.Builder().setViewPort(viewport).addUseCase(preview).addUseCase(imageAnalysis).build(),
-            )
-            showPhotoMessage(R.string.photo_unavailable)
+            ).also { showPhotoMessage(R.string.photo_unavailable) }
         }
+        focusOverlay.bind(previewView, camera)
         analysis = imageAnalysis
-        imageAnalysis.setAnalyzer(analysisExecutor, AttentionAnalyzer(selectedPolicy::get) { frame ->
-            runOnUiThread {
-                if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) showFrame(frame)
-            }
-        })
-        status.setText(R.string.camera_scanning)
+        imageAnalysis.setAnalyzer(analysisExecutor, AttentionAnalyzer(selectedPolicy::get))
         policyButton.visibility = View.VISIBLE
         updateShutter()
     }
@@ -297,16 +292,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun showFrame(frame: AttentionAnalyzer.Frame) {
-        val target = previewView.outputTransform ?: return
-        val transform = CoordinateTransform(frame.transform, target)
-        val selected = frame.selected?.let { RectF(it).also(transform::mapRect) }
-        overlay.update(selected)
-        status.setText(if (selected == null) R.string.camera_scanning else R.string.camera_inspecting)
-    }
-
     override fun onStop() {
-        overlay.update(null)
+        focusOverlay.setStreaming(false)
         super.onStop()
     }
 

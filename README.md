@@ -1,6 +1,6 @@
 # Acuity Frame
 
-Acuity Frame is an Android camera project inspired by how the eyes and brain work together to perceive a scene. The prototype shows a live preview, highlights which part of the scene it chooses to inspect, and saves still photos to the gallery.
+Acuity Frame is an Android camera project inspired by how the eyes and brain work together to perceive a scene. The prototype shows a live preview with tap-to-focus, analyzes scene regions in the background, and saves still photos to the gallery.
 
 ## Develop locally
 
@@ -34,18 +34,18 @@ The `camera` package handles the live preview, region analysis, and detail measu
 
 `AttentionLoop` is the first camera-independent component. The current tracker divides the entire visible preview into a 4 × 4 grid. It gives each region a stable ID and scores it using coarse luminance contrast and change over time. Every region stays eligible for inspection, including quiet areas and background surfaces. Significant changes advance the region’s revision so earlier measurements expire. The loop requests a closer inspection of one region at a time. An inspection can complete during a later frame if the same revision is still visible.
 
-The default policy prioritizes relevance multiplied by uncertainty. It is a deterministic baseline for experiments with alternative policies. The loop tracks a detail score while the analyzer reads the selected region from the same camera frame. The score uses local luma contrasts and can be affected by noise or texture. The preview remains steady while the selected overlay changes.
+The default policy prioritizes relevance multiplied by uncertainty. It is a deterministic baseline for experiments with alternative policies. The loop tracks a detail score while the analyzer reads the selected region from the same camera frame. The score uses local luma contrasts and can be affected by noise or texture. Inspection decisions are available in the debug log.
 
 Run the attention tests with `./gradlew :app:testDebugUnitTest`.
 
 
 ## Try the live preview
 
-On an Android phone, install the debug app and allow camera access. Aim the rear camera at a scene with no people, such as a textured book against a blank wall. The green box holds its position across rapid inspections and switches when a clearly more relevant region is selected. The logs still show every inspection. Move the book or pan the camera to see attention shift as the scene changes. Boxes mark areas of the image. Individual objects can span multiple regions, and multiple objects can share a region.
+On an Android phone, open the app and allow camera access. Tap a spot in the preview to focus and meter exposure there. The ring appears at the tap and clears shortly after the camera responds. A green ring means autofocus reported success. To test it, place a nearby object against a distant background, then tap the object and the background in turn while holding the phone still.
 
 Use `adb logcat -s AcuityAttention:D` to watch selections, accepted results, and discarded results. Change a selected region between analyzed frames to test whether its in-flight result gets discarded. Exposure changes and camera motion can also trigger revisions because the tracker uses luminance. The analyzer processes at most eight frames per second and checks each result against the next analyzed frame. The log reports pixel-inspection time and decision-to-feedback delay. The latter includes the deliberate wait and does not measure camera-to-display latency. Analysis runs locally without saving preview frames.
 
-Tap **Take photo** to save a JPEG with the preview's framing. On Android 10 and newer, photos appear in the **Acuity Frame** album under **Pictures**. Android 8 and 9 require storage permission and use the system gallery's default photo location. Open the JPEG in the gallery and check that its framing and orientation match the preview and that the focus boxes are absent. The attention loop currently informs the on-screen highlight only. Auto-exposure and autofocus use CameraX defaults.
+Tap **Take photo** to save a JPEG with the preview's framing. On Android 10 and newer, photos appear in the **Acuity Frame** album under **Pictures**. Android 8 and 9 require storage permission and use the system gallery's default photo location. Open the JPEG in the gallery and check that its framing and orientation match the preview. The focus ring appears only in the viewfinder. The attention loop continues to analyze frames in the background.
 
 ## Replay the attention policies in Python
 
@@ -80,9 +80,9 @@ To try the exported policy on a phone:
 1. Build and install the debug APK. Enable USB debugging and use `./gradlew :app:installDebug`, or install the debug APK directly on the phone.
 2. Copy `acuity-policy.json` to **Downloads**, for example with `adb push acuity-policy.json /sdcard/Download/`.
 3. Open Acuity Frame, grant camera access, and tap **Policy: Baseline → Import learned policy**. Select the JSON file. The button changes to **Policy: Learned**.
-4. Point the phone at a scene with both quiet and detailed areas, then move something into view. Compare the green attention box with **Policy: Learned → Use baseline**. Use `adb logcat -s AcuityAttention:D` to see policy switches, selections, and stale results.
+4. Point the phone at a scene with both quiet and detailed areas, then move something into view. Switch with **Policy: Learned → Use baseline** and compare the logs. Use `adb logcat -s AcuityAttention:D` to see policy switches, selections, and stale results.
 
-A fresh launch uses the baseline. The live preview is a qualitative check of policy decisions. The fixed look budget applies to the offline comparison. The imported policy changes the inspection overlay and leaves the camera's focus, exposure, and saved photos under the usual capture pipeline.
+A fresh launch uses the baseline. The live logs are a qualitative check of policy decisions. The fixed look budget applies to the offline comparison. The imported policy changes background inspection. Tap-to-focus and photo capture work the same way with either policy.
 
 ## In-app Android updates
 
