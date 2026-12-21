@@ -8,6 +8,7 @@
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.ar" android:required="false" />
 
     <application
         android:icon="@drawable/ic_launcher"
@@ -23,6 +24,8 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/update_paths" />
         </provider>
+        <meta-data android:name="com.google.ar.core" android:value="optional" />
+        <activity android:name=".depth.DepthLabActivity" android:exported="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true">

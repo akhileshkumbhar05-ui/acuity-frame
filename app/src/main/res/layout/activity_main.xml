@@ -27,6 +27,15 @@
         android:visibility="gone" />
 
     <Button
+        android:id="@+id/open_depth_lab"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|start"
+        android:layout_margin="12dp"
+        android:text="@string/depth_open"
+        android:visibility="gone" />
+
+    <Button
         android:id="@+id/check_updates"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"

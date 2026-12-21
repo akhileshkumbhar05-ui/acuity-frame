@@ -102,3 +102,13 @@ gh secret set ACUITY_UPDATE_KEYSTORE_PASSWORD --repo akhileshkumbhar05-ui/acuity
 ```
 
 After setting the secrets, run **Publish Android update** once from the repository's **Actions** tab on `main`. Releases require a strictly increasing version code. For manual releases, build with `-PacuityVersionCode=VERSION_CODE`, sign the APK with the existing app key, and run `tools/publish_android_update.sh VERSION_CODE path/to/signed.apk` with `ANDROID_HOME` set. Android requires the same signing certificate for an in-place update.
+
+## Measure live depth and text visibility
+
+**Depth Lab** opens a separate live view with a fixed center reticle. On a phone that supports the ARCore Depth API, it estimates the distance at the reticle in meters. Google Play Services for AR may need installation or an update. Phones without depth support can continue using the main camera.
+
+1. Tape a page with several text sizes to a flat, well-lit wall. Measure distances of 0.5 m, 1 m, and 2 m from that page and mark the positions.
+2. Hold the phone at each mark, aim the reticle at the center of the page, and move it slightly sideways until a distance appears. Compare a few estimates with the measured distance. The estimate can be unavailable on low-texture or poorly lit surfaces.
+3. From the same positions, record the smallest line you can read directly, in the viewfinder, and in the saved photo. For photo comparisons, use the same device, viewing distance, and full-photo display. Record the depth error and the smallest readable line separately.
+
+Depth Lab shows a live distance estimate. It does not change framing or reconstruct lettering. Use **Back to camera** to take a photo.

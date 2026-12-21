@@ -36,6 +36,7 @@ import com.acuityframe.app.attention.LearnedAttentionPolicy
 import com.acuityframe.app.attention.PolicyDocument
 import com.acuityframe.app.camera.AttentionAnalyzer
 import com.acuityframe.app.camera.FocusOverlay
+import com.acuityframe.app.depth.DepthLabActivity
 import com.acuityframe.app.update.UpdateController
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
@@ -49,8 +50,11 @@ class MainActivity : ComponentActivity() {
     private lateinit var permissionButton: Button
     private lateinit var shutterButton: Button
     private lateinit var policyButton: Button
+    private lateinit var depthButton: Button
     private val selectedPolicy = AtomicReference<LearnedAttentionPolicy?>()
     private var policyDocument: String? = null
+    private var cameraProvider: ProcessCameraProvider? = null
+    private var previewUseCase: Preview? = null
     private var analysis: ImageAnalysis? = null
     private var photoCapture: ImageCapture? = null
     private var savingPhoto = false
@@ -78,6 +82,8 @@ class MainActivity : ComponentActivity() {
         permissionButton = findViewById(R.id.camera_permission)
         shutterButton = findViewById(R.id.camera_shutter)
         shutterButton.setOnClickListener { takePhoto() }
+        depthButton = findViewById(R.id.open_depth_lab)
+        depthButton.setOnClickListener { openDepthLab() }
         findViewById<Button>(R.id.check_updates).setOnClickListener { updates.check(manual = true) }
         policyButton = findViewById(R.id.camera_policy)
         policyButton.setOnClickListener { showPolicyChoices() }
@@ -229,13 +235,30 @@ class MainActivity : ComponentActivity() {
             ).also { showPhotoMessage(R.string.photo_unavailable) }
         }
         focusOverlay.bind(previewView, camera)
+        cameraProvider = provider
+        previewUseCase = preview
         analysis = imageAnalysis
         imageAnalysis.setAnalyzer(analysisExecutor, AttentionAnalyzer(selectedPolicy::get))
         policyButton.visibility = View.VISIBLE
+        depthButton.visibility = View.VISIBLE
         updateShutter()
     }
 
+    private fun openDepthLab() {
+        if (savingPhoto || analysis == null) return
+        analysis?.clearAnalyzer()
+        cameraProvider?.unbind(*listOfNotNull(previewUseCase, analysis, photoCapture).toTypedArray())
+        previewUseCase = null
+        analysis = null
+        photoCapture = null
+        focusOverlay.setStreaming(false)
+        depthButton.visibility = View.GONE
+        updateShutter()
+        startActivity(Intent(this, DepthLabActivity::class.java))
+    }
+
     private fun updateShutter() {
+        depthButton.isEnabled = !savingPhoto
         shutterButton.visibility = if (photoCapture == null) View.GONE else View.VISIBLE
         shutterButton.isEnabled = !savingPhoto &&
             previewView.previewStreamState.value == PreviewView.StreamState.STREAMING

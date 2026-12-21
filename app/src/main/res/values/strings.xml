@@ -28,4 +28,12 @@
     <string name="update_current">No newer release available</string>
     <string name="update_failed">Couldn’t check or install the update</string>
     <string name="update_install_permission">Allow Acuity Frame to install updates in Android settings</string>
+    <string name="depth_open">Depth Lab</string>
+    <string name="depth_back">Back to camera</string>
+    <string name="depth_starting">Starting depth camera…</string>
+    <string name="depth_move_phone">Aim at the target and move the phone slightly sideways</string>
+    <string name="depth_meters">Estimated distance %1$.2f m</string>
+    <string name="depth_unsupported">Live depth is unavailable on this phone</string>
+    <string name="depth_services_needed">Depth Lab needs Google Play Services for AR</string>
+    <string name="depth_camera_failed">Couldn’t start the depth camera</string>
 </resources>

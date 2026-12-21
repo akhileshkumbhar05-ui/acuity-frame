@@ -35,6 +35,7 @@ dependencies {
     implementation("androidx.camera:camera-camera2:$cameraX")
     implementation("androidx.camera:camera-lifecycle:$cameraX")
     implementation("androidx.camera:camera-view:$cameraX")
+    implementation("com.google.ar:core:1.48.0")
 
     testImplementation("junit:junit:4.13.2")
 }
