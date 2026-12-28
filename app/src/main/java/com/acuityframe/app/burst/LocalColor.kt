@@ -132,6 +132,6 @@ private fun vividness(pixel: Int): Float {
 
 private const val CELL = 8
 private const val LIGHTS = 16
-private const val VIVIDS = 2
+private const val VIVIDS = 4
 private const val LEVELS_PER_CELL = (LIGHTS + 1) * (VIVIDS + 1)
 private const val CELL_SIZE = LEVELS_PER_CELL * 3

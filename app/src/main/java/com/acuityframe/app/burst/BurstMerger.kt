@@ -44,6 +44,7 @@ internal class BurstMerger(private val format: RawFormat, private val frames: Li
     private val halfWidth = width / 2
     private val halfHeight = height / 2
     val referenceIndex: Int
+    val frameCount get() = frames.size
     private val flows: List<Flow?>
     private val smoothed: List<ShortArray>
 

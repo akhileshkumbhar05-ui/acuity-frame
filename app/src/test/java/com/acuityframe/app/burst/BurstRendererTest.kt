@@ -4,6 +4,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Random
 import kotlin.math.PI
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -21,12 +22,16 @@ class BurstRendererTest {
 
     @Test
     fun strengthensFinePrintButNotNoise() {
-        val print = ripple(20, 20).also { sharpen(it, width) }
-        val middle = print.slice(width * 8 until width * 12).map { it and 255 }
-        assertTrue("range ${middle.min()} to ${middle.max()}", middle.max() - middle.min() in 60..120)
-
-        val noise = ripple(1, 20)
-        assertArrayEquals(noise, noise.copyOf().also { sharpen(it, width) })
+        fun range(pixels: IntArray) = pixels.slice(width * 8 until width * 12).map { it and 255 }.let { it.max() - it.min() }
+        fun sharpened(strength: Int, noise: Float) = range(ripple(strength, 20).also { sharpen(it, width, FloatArray(it.size) { noise }) })
+        assertTrue("print ${sharpened(20, 1f)}", sharpened(20, 1f) in 60..120)
+        // The same faint differences are print where the camera is sure and grain where it is not.
+        assertTrue("faint print ${sharpened(5, 0.3f)}", sharpened(5, 0.3f) >= 16)
+        val random = Random(1)
+        val grain = IntArray(width * 40) { gray((128 + 4 * random.nextGaussian()).roundToInt()) }
+        fun spread(pixels: IntArray) = pixels.slice(width * 3 until width * 37).map { ((it and 255) - 128.0).pow(2) }.average().pow(0.5)
+        val calmed = grain.copyOf().also { sharpen(it, width, FloatArray(it.size) { 4f }) }
+        assertTrue("grain ${spread(grain)} to ${spread(calmed)}", spread(calmed) < 0.9 * spread(grain))
     }
 
     @Test
@@ -44,8 +49,8 @@ class BurstRendererTest {
     @Test
     fun stripsJoinWithoutSeams() {
         val whole = ripple(20, 40)
-        val lower = whole.copyOfRange(18 * width, whole.size).also { sharpen(it, width) }
-        sharpen(whole, width)
+        val lower = whole.copyOfRange(18 * width, whole.size).also { sharpen(it, width, FloatArray(it.size) { 1f }) }
+        sharpen(whole, width, FloatArray(whole.size) { 1f })
         // The strip's first two rows are neighbors only, and the app discards them.
         assertArrayEquals(whole.copyOfRange(20 * width, whole.size), lower.copyOfRange(2 * width, lower.size))
     }

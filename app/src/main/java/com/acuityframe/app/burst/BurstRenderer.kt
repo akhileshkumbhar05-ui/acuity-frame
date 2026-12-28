@@ -5,6 +5,7 @@ import android.hardware.camera2.params.LensShadingMap
 import java.util.stream.IntStream
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /** The camera's own color decisions for the reference frame. [toSrgb] is row-major. */
 internal class ColorRendering(val gains: FloatArray, val toSrgb: FloatArray, val shading: LensShadingMap?)
@@ -32,7 +33,16 @@ internal fun renderBurst(merger: BurstMerger, format: RawFormat, color: ColorRen
             }
             pixel
         }
-        sharpen(pixels, format.width)
+        val noise = FloatArray(pixels.size) { i ->
+            // Green carries most of the brightness.
+            val level = rgb[i * 3 + 1]
+            val gain = color.gains[1] * shade(color.shading, 1, i % format.width, top + i / format.width, format) * (LEVELS - 1)
+            val spread = gain * sqrt(format.noiseVariance(level) / merger.frameCount)
+            // Four deviations each way, because tones are whole numbers.
+            fun tone(offset: Float) = tones[1][(level * gain + offset).toInt().coerceIn(0, LEVELS - 1)]
+            (tone(4 * spread) - tone(-4 * spread)) / 8f
+        }
+        sharpen(pixels, format.width, noise)
         synchronized(bitmap) {
             bitmap.setPixels(pixels, (first - top) * format.width, format.width, 0, first, format.width, last - first)
         }
@@ -106,8 +116,11 @@ private fun plainTones(merger: BurstMerger, color: ColorRendering): List<IntArra
     return List(3) { tone }
 }
 
-/** Restores contrast that the lens and the merge blur away. Differences near the noise level stay as they are. */
-internal fun sharpen(pixels: IntArray, width: Int) {
+/**
+ * Restores contrast that the lens and the merge blur away, and calms differences that are likely noise.
+ * [noise] is the expected standard deviation of each pixel, in the same steps as its color.
+ */
+internal fun sharpen(pixels: IntArray, width: Int, noise: FloatArray) {
     val luminance = FloatArray(pixels.size) { i ->
         val pixel = pixels[i]
         (54 * (pixel shr 16 and 255) + 183 * (pixel shr 8 and 255) + 19 * (pixel and 255)) / 256f
@@ -118,7 +131,8 @@ internal fun sharpen(pixels: IntArray, width: Int) {
     for (y in 2 until pixels.size / width - 2) for (x in 2 until width - 2) {
         val i = y * width + x
         val detail = luminance[i] - blur(across, i, width)
-        val change = (2.5f * detail * detail * detail / (detail * detail + 4f)).coerceIn(-40f, 40f).roundToInt()
+        val certainty = detail * detail / (detail * detail + 5 * noise[i] * noise[i] + 0.2f)
+        val change = (detail * (3.1f * certainty * certainty - 0.6f)).coerceIn(-40f, 40f).roundToInt()
         val pixel = pixels[i]
         val r = ((pixel shr 16 and 255) + change).coerceIn(0, 255)
         val g = ((pixel shr 8 and 255) + change).coerceIn(0, 255)
