@@ -12,7 +12,7 @@ internal class ColorRendering(val gains: FloatArray, val toSrgb: FloatArray, val
 
 /**
  * Turns merged sensor data into an sRGB picture, with sharpening that a single frame would be too noisy for.
- * Brightness and color follow [phone], the phone's own photo from the same burst, at any size but the same way up.
+ * Brightness and color follow [phone], the phone's own photo from the same burst, at about half size and the same way up.
  */
 internal fun renderBurst(merger: BurstMerger, format: RawFormat, color: ColorRendering, phone: Bitmap?): Bitmap {
     val bitmap = Bitmap.createBitmap(format.width, format.height, Bitmap.Config.ARGB_8888)
@@ -51,20 +51,27 @@ internal fun renderBurst(merger: BurstMerger, format: RawFormat, color: ColorRen
     return bitmap
 }
 
-/** Gives every part of [bitmap] the brightness and color it has in [phone], and keeps its detail. */
+/** Gives every part of [bitmap] the brightness, color and at least the contrast it has in [phone], and keeps its detail. */
 private fun matchLocally(bitmap: Bitmap, phone: Bitmap) {
     val width = bitmap.width
     val height = bitmap.height
     fun rows(top: Int, count: Int) =
         IntArray(count * width).also { bitmap.getPixels(it, 0, width, 0, top, width, count) }
-    val seen = shrink(width, height, phone.width, phone.height, ::rows)
-    val wanted = IntArray(seen.size)
-    phone.getPixels(wanted, 0, phone.width, 0, 0, phone.width, phone.height)
-    val local = LocalColor(seen, wanted, phone.width, phone.height)
+    val halfWidth = phone.width
+    val halfHeight = phone.height
+    val seen = shrink(width, height, halfWidth, halfHeight, ::rows)
+    val wanted = IntArray(seen.size).also { phone.getPixels(it, 0, halfWidth, 0, 0, halfWidth, halfHeight) }
+    fun small(pixels: IntArray) = shrink(halfWidth, halfHeight, halfWidth / 4, halfHeight / 4) { top, count ->
+        pixels.copyOfRange(top * halfWidth, (top + count) * halfWidth)
+    }
+    val local = LocalColor(small(seen), small(wanted), halfWidth / 4, halfHeight / 4)
+    local.apply(seen, 0, halfWidth, halfHeight)
+    val contrast = LocalContrast(seen, wanted, halfWidth, halfHeight)
     IntStream.range(0, (height + STRIP - 1) / STRIP).parallel().forEach { strip ->
         val top = strip * STRIP
         val pixels = rows(top, minOf(STRIP, height - top))
         local.apply(pixels, top, width, height)
+        contrast.apply(pixels, top, width, height)
         synchronized(bitmap) { bitmap.setPixels(pixels, 0, width, 0, top, width, pixels.size / width) }
     }
 }

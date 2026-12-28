@@ -119,9 +119,9 @@ internal fun shrink(
     return small
 }
 
-private fun channel(pixel: Int, c: Int) = pixel shr (16 - 8 * c) and 255
+internal fun channel(pixel: Int, c: Int) = pixel shr (16 - 8 * c) and 255
 
-private fun brightness(pixel: Int) = (channel(pixel, 0) + channel(pixel, 1) + channel(pixel, 2)) / 765f
+internal fun brightness(pixel: Int) = (channel(pixel, 0) + channel(pixel, 1) + channel(pixel, 2)) / 765f
 
 private fun vividness(pixel: Int): Float {
     val r = channel(pixel, 0)

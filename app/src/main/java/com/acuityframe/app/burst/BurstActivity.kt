@@ -379,9 +379,9 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
             val plane = image.planes[0]
             RawFrame(plane.buffer.order(ByteOrder.nativeOrder()).asShortBuffer(), plane.rowStride / 2)
         })
-        // A small copy is enough to read its brightness and color.
+        // A half-size copy is enough to read its brightness, color and contrast.
         val phone = shot.jpeg?.let { bytes ->
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = 8 })
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = 2 })
         }?.let { small ->
             // Some phones turn the pixels upright instead of tagging the file, but RAW is never turned.
             if (small.width >= small.height) small else {

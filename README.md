@@ -131,7 +131,7 @@ A large file is not proof of detail, so the test compares each result with an en
 
 **Burst photo** appears on Android 10 or newer when the back camera offers RAW and burst capture. Tap to focus, then tap **Take burst** and hold the phone normally for a moment. The app captures eight RAW frames with one exposure, aligns them, and merges them into a full-color photo on the phone. The small shifts from hand shake put real color samples between the reference frame's own, which recovers detail and lowers noise. Areas that moved are taken from the sharpest frame only. The method is a simplified form of [Handheld Multi-Frame Super-Resolution](https://arxiv.org/abs/1905.03277).
 
-Each burst saves two files in **Pictures/Acuity Frame**: `_burst.jpg` is the merged result, and `_phone.jpg` is the phone's own processing of the last frame. Compare them at the same zoom. The merged photo keeps the camera's 12.6 MP-class size, takes its brightness and color from `_phone.jpg` area by area, and is oriented for portrait only.
+Each burst saves two files in **Pictures/Acuity Frame**: `_burst.jpg` is the merged result, and `_phone.jpg` is the phone's own processing of the last frame. Compare them at the same zoom. The merged photo keeps the camera's 12.6 MP-class size, takes its brightness, color and minimum contrast from `_phone.jpg` area by area, and is oriented for portrait only.
 
 ## Measure live depth and text visibility
 
