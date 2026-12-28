@@ -3,6 +3,8 @@ package com.acuityframe.app
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -52,6 +54,7 @@ import com.acuityframe.app.attention.PolicyDocument
 import com.acuityframe.app.camera.AttentionAnalyzer
 import com.acuityframe.app.camera.FocusOverlay
 import com.acuityframe.app.camera.LiveDepthEstimator
+import com.acuityframe.app.camera.cameraReport
 import com.acuityframe.app.depth.DepthLabActivity
 import com.acuityframe.app.detail.PhotoPoint
 import com.acuityframe.app.detail.PhotoReviewActivity
@@ -133,6 +136,7 @@ class MainActivity : ComponentActivity() {
         depthButton = findViewById(R.id.open_depth_lab)
         depthButton.setOnClickListener { openDepthLab() }
         findViewById<Button>(R.id.check_updates).setOnClickListener { updates.check(manual = true) }
+        findViewById<Button>(R.id.camera_check).setOnClickListener { checkCamera() }
         policyButton = findViewById(R.id.camera_policy)
         policyButton.setOnClickListener { showPolicyChoices() }
         savedInstanceState?.getString("policyDocument")?.let { text ->
@@ -179,6 +183,31 @@ class MainActivity : ComponentActivity() {
         outState.putString("lastPhoto", lastPhoto?.toString())
         outState.putBoolean("videoMode", videoMode)
         super.onSaveInstanceState(outState)
+    }
+
+    private fun checkCamera() {
+        analysisExecutor.execute {
+            val report = runCatching { cameraReport(this) }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                report.onSuccess(::showCameraReport).onFailure { error ->
+                    Log.w("AcuityCamera", "Could not read camera capabilities", error)
+                    showCameraMessage(R.string.camera_unavailable)
+                }
+            }
+        }
+    }
+
+    private fun showCameraReport(report: String) {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.camera_check)
+            .setMessage(report)
+            .setPositiveButton(android.R.string.copy) { _, _ ->
+                getSystemService(ClipboardManager::class.java)
+                    .setPrimaryClip(ClipData.newPlainText(getString(R.string.camera_check), report))
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     private fun showPolicyChoices() {
