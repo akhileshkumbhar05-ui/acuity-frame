@@ -115,6 +115,10 @@ gh secret set ACUITY_UPDATE_KEYSTORE_PASSWORD --repo akhileshkumbhar05-ui/acuity
 
 After setting the secrets, run **Publish Android update** once from the repository's **Actions** tab on `main`. Releases require a strictly increasing version code. For manual releases, build with `-PacuityVersionCode=VERSION_CODE`, sign the APK with the existing app key, and run `tools/publish_android_update.sh VERSION_CODE path/to/signed.apk` with `ANDROID_HOME` set. Android requires the same signing certificate for an in-place update.
 
+## Check what the phone's cameras offer
+
+Tap **Camera check** to list what each lens gives third-party apps: RAW, burst and manual exposure support, the largest output sizes with their maximum frame rates, vendor extensions, and pixels per degree at the image center. Pixels per degree describes sampling only, so lens blur and noise can leave less real detail. Tap **Copy** to share the report. Phone makers can keep some modes for their own camera app, and those do not appear here.
+
 ## Measure live depth and text visibility
 
 **Depth Lab** opens a separate live view with a fixed center reticle. On a phone that supports the ARCore Depth API, it estimates the distance at the reticle in meters. Google Play Services for AR may need installation or an update. Phones without depth support can continue using the main camera.
