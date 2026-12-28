@@ -28,10 +28,18 @@ internal fun cameraReport(context: Context): String {
     }
     return buildString {
         appendLine("${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}")
-        for (id in (listed + physical).distinct()) {
+        // Some phones answer for lenses they leave out of the official list.
+        val unlisted = (0 until 100).map(Int::toString).filter { id ->
+            id !in listed && id !in physical && runCatching { manager.getCameraCharacteristics(id) }.isSuccess
+        }
+        for (id in (listed + physical + unlisted).distinct()) {
             appendLine()
             try {
-                val hidden = if (id in listed) "" else " (physical lens only)"
+                val hidden = when (id) {
+                    in listed -> ""
+                    in physical -> " (physical lens only)"
+                    else -> " (not listed for apps)"
+                }
                 appendLine("Camera $id$hidden")
                 describe(manager.getCameraCharacteristics(id))
                 if (id in listed && Build.VERSION.SDK_INT >= 31) {
@@ -68,9 +76,17 @@ private fun StringBuilder.describe(camera: C) {
             appendLine("$label $name: ${size?.let { describe(it, map!!.getOutputMinFrameDuration(format, it), focal, sensorWidth) } ?: "no"}")
         }
     }
+    val array = camera[C.SENSOR_INFO_PIXEL_ARRAY_SIZE]
+    appendLine("Sensor pixels reported to apps: $array")
     sizes("Largest", camera[C.SCALER_STREAM_CONFIGURATION_MAP])
     if (Build.VERSION.SDK_INT >= 31) {
         camera[C.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION]?.let { sizes("Full-sensor", it) }
+    }
+    val vendor = camera.keys.filterNot { it.name.startsWith("android.") }
+    appendLine("Maker-specific settings: ${vendor.size}")
+    // Names vary by maker, so this matches the usual words for full-resolution sensors.
+    for (key in vendor.filter { FULL_RESOLUTION.containsMatchIn(it.name) }) {
+        appendLine("  ${key.name} = ${runCatching { plain(camera[key]) }.getOrElse { "unreadable" }}")
     }
 }
 
@@ -88,6 +104,16 @@ private fun describe(size: Size, frameNanos: Long, focal: Float?, sensorWidth: F
 private fun names(values: IntArray, known: Map<Int, String>): String =
     values.toList().mapNotNull(known::get).ifEmpty { listOf("none") }.joinToString()
 
+private fun plain(value: Any?): String = when (value) {
+    is IntArray -> value.contentToString()
+    is ByteArray -> value.contentToString()
+    is LongArray -> value.contentToString()
+    is FloatArray -> value.contentToString()
+    is Array<*> -> value.contentToString()
+    else -> value.toString()
+}.take(200)
+
+private val FULL_RESOLUTION = Regex("quad|remosaic|full.?size|full.?res|high.?res|max.?res|ultra|50m", RegexOption.IGNORE_CASE)
 private val FORMATS = listOf("RAW" to ImageFormat.RAW_SENSOR, "JPEG" to ImageFormat.JPEG, "YUV" to ImageFormat.YUV_420_888)
 private val LEVELS = mapOf(
     CameraMetadata.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY to "legacy",

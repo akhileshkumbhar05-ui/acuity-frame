@@ -51,6 +51,7 @@ import androidx.core.view.doOnLayout
 import androidx.lifecycle.Lifecycle
 import com.acuityframe.app.attention.LearnedAttentionPolicy
 import com.acuityframe.app.attention.PolicyDocument
+import com.acuityframe.app.burst.BurstActivity
 import com.acuityframe.app.camera.AttentionAnalyzer
 import com.acuityframe.app.camera.FocusOverlay
 import com.acuityframe.app.camera.LiveDepthEstimator
@@ -75,6 +76,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var modeButton: Button
     private lateinit var policyButton: Button
     private lateinit var depthButton: Button
+    private lateinit var burstButton: Button
     private lateinit var liveDepth: LiveDepthEstimator
     private val selectedPolicy = AtomicReference<LearnedAttentionPolicy?>()
     private var policyDocument: String? = null
@@ -134,7 +136,9 @@ class MainActivity : ComponentActivity() {
             else if (!savingPhoto) startActivity(PhotoReviewActivity.savedPhoto(this, uri))
         }
         depthButton = findViewById(R.id.open_depth_lab)
-        depthButton.setOnClickListener { openDepthLab() }
+        depthButton.setOnClickListener { openCameraScreen(DepthLabActivity::class.java) }
+        burstButton = findViewById(R.id.open_burst)
+        burstButton.setOnClickListener { openCameraScreen(BurstActivity::class.java) }
         findViewById<Button>(R.id.check_updates).setOnClickListener { updates.check(manual = true) }
         findViewById<Button>(R.id.camera_check).setOnClickListener { checkCamera() }
         policyButton = findViewById(R.id.camera_policy)
@@ -401,18 +405,24 @@ class MainActivity : ComponentActivity() {
         )
         policyButton.visibility = if (analysis != null) View.VISIBLE else View.GONE
         depthButton.visibility = View.VISIBLE
+        burstButton.visibility = if (Build.VERSION.SDK_INT >= 29 && BurstActivity.burstCamera(this) != null) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
         modeButton.visibility = View.VISIBLE
         if (previewView.previewStreamState.value == PreviewView.StreamState.STREAMING) showViewfinderStatus()
         updateShutter()
     }
 
-    private fun openDepthLab() {
+    private fun openCameraScreen(screen: Class<*>) {
         if (savingPhoto || startingVideo || recording != null || finishingVideo || previewUseCase == null) return
         releaseCamera()
         depthButton.visibility = View.GONE
+        burstButton.visibility = View.GONE
         modeButton.visibility = View.GONE
         updateShutter()
-        startActivity(Intent(this, DepthLabActivity::class.java))
+        startActivity(Intent(this, screen))
     }
 
     private fun releaseCamera() {
@@ -438,6 +448,7 @@ class MainActivity : ComponentActivity() {
         val busy = savingPhoto || startingVideo || recording != null || finishingVideo
         focusOverlay.capturePending = savingPhoto || startingVideo
         depthButton.isEnabled = !busy && !startingCamera
+        burstButton.isEnabled = depthButton.isEnabled
         modeButton.isEnabled = !busy && !startingCamera
         modeButton.setText(if (videoMode) R.string.photo_mode else R.string.video_mode)
         findViewById<Button>(R.id.review_photo).isEnabled = !busy

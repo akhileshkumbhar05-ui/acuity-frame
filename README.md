@@ -119,6 +119,14 @@ After setting the secrets, run **Publish Android update** once from the reposito
 
 Tap **Camera check** to list what each lens gives third-party apps: RAW, burst and manual exposure support, the largest output sizes with their maximum frame rates, vendor extensions, and pixels per degree at the image center. Pixels per degree describes sampling only, so lens blur and noise can leave less real detail. Tap **Copy** to share the report. Phone makers can keep some modes for their own camera app, and those do not appear here.
 
+The report also tries camera IDs the phone leaves out of its official list, and shows maker-specific settings whose names suggest a full-resolution sensor mode.
+
+## Take a merged burst photo
+
+**Burst photo** appears on Android 10 or newer when the back camera offers RAW and burst capture. Tap to focus, then tap **Take burst** and hold the phone normally for a moment. The app captures eight RAW frames with one exposure, aligns them, and merges them into a full-color photo on the phone. The small shifts from hand shake put real color samples between the reference frame's own, which recovers detail and lowers noise. Areas that moved are taken from the sharpest frame only. The method is a simplified form of [Handheld Multi-Frame Super-Resolution](https://arxiv.org/abs/1905.03277).
+
+Each burst saves two files in **Pictures/Acuity Frame**: `_burst.jpg` is the merged result, and `_phone.jpg` is the phone's own processing of the last frame. Compare them at the same zoom. The merged photo keeps the camera's 12.6 MP-class size, uses one exposure adjustment for the whole photo, and is oriented for portrait only.
+
 ## Measure live depth and text visibility
 
 **Depth Lab** opens a separate live view with a fixed center reticle. On a phone that supports the ARCore Depth API, it estimates the distance at the reticle in meters. Google Play Services for AR may need installation or an update. Phones without depth support can continue using the main camera.

@@ -1,0 +1,97 @@
+package com.acuityframe.app.burst
+
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.nio.ShortBuffer
+import java.util.Random
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+class BurstMergerTest {
+    private class Pose(val dx: Double, val dy: Double, val angle: Double)
+
+    private class Wave(val fx: Double, val fy: Double, val phase: Double, val strength: Double)
+
+    private val random = Random(4)
+    private val format = RawFormat(WIDTH, HEIGHT, intArrayOf(0, 1, 1, 2), FloatArray(4) { 64f }, 1023f, NOISE, NOISE / 100)
+    private val poses = List(8) {
+        Pose(random.nextGaussian() * 6, random.nextGaussian() * 6, random.nextGaussian() * 0.002)
+    }
+
+    /** Contrast falls with frequency, as in natural scenes, up to about half the pixel sampling limit. */
+    private val waves = List(40) {
+        val frequency = 0.03 * 50.0.pow(random.nextDouble())
+        val direction = random.nextDouble() * PI
+        Wave(frequency * cos(direction), frequency * sin(direction), random.nextDouble() * 2 * PI, 0.04 / (1 + frequency))
+    }
+
+    private fun scene(pose: Pose, column: Int, row: Int, color: Int): Double {
+        val cx = column - WIDTH / 2.0
+        val cy = row - HEIGHT / 2.0
+        val x = cos(pose.angle) * cx - sin(pose.angle) * cy + pose.dx
+        val y = sin(pose.angle) * cx + cos(pose.angle) * cy + pose.dy
+        return LEVELS[color] * (1 + waves.sumOf { it.strength * sin(it.fx * x + it.fy * y + it.phase) })
+    }
+
+    private fun shot(pose: Pose, square: Int? = null): RawFrame {
+        val pixels = ShortArray(WIDTH * HEIGHT) { i ->
+            val x = i % WIDTH
+            val y = i / WIDTH
+            val light = if (inSquare(square, x, y)) 0.9 else scene(pose, x, y, format.colors[y % 2 * 2 + x % 2])
+            val noisy = light + random.nextGaussian() * sqrt(NOISE * light + NOISE / 100)
+            (64 + noisy * 959).roundToInt().coerceIn(0, 1023).toShort()
+        }
+        return RawFrame(ShortBuffer.wrap(pixels), WIDTH)
+    }
+
+    private fun inSquare(left: Int?, x: Int, y: Int) = left != null && x in left until left + 60 && y in 150 until 210
+
+    /** Merges in strips, as the app does, and returns the RMS error away from the borders. */
+    private fun error(frames: List<RawFrame>, poses: List<Pose>, squares: List<Int>? = null): Double {
+        val merger = BurstMerger(format, frames)
+        val pose = poses[merger.referenceIndex]
+        val square = squares?.get(merger.referenceIndex)
+        var sum = 0.0
+        var count = 0
+        for (top in 0 until HEIGHT step 48) {
+            val bottom = minOf(top + 48, HEIGHT)
+            val rows = FloatArray((bottom - top) * WIDTH * 3)
+            merger.mergeRows(top, bottom, rows)
+            for (y in maxOf(top, 24) until minOf(bottom, HEIGHT - 24)) for (x in 24 until WIDTH - 24) for (color in 0..2) {
+                val expected = if (inSquare(square, x, y)) 0.9 else scene(pose, x, y, color)
+                val difference = rows[((y - top) * WIDTH + x) * 3 + color] - expected
+                sum += difference * difference
+                count++
+            }
+        }
+        return sqrt(sum / count)
+    }
+
+    @Test
+    fun handheldBurstRecoversDetailThatOneFrameMisses() {
+        val frames = poses.map { shot(it) }
+        val single = error(frames.take(1), poses)
+        val merged = error(frames, poses)
+        assertTrue("single $single, merged $merged", merged < single * 0.6)
+    }
+
+    @Test
+    fun movingObjectDoesNotLeaveAGhost() {
+        val squares = List(8) { 150 + 25 * it }
+        val frames = poses.mapIndexed { i, pose -> shot(pose, squares[i]) }
+        val single = error(frames.take(1), poses, squares)
+        val merged = error(frames, poses, squares)
+        assertTrue("single $single, merged $merged", merged < single)
+    }
+
+    private companion object {
+        const val WIDTH = 640
+        const val HEIGHT = 480
+        const val NOISE = 4e-4f
+        val LEVELS = doubleArrayOf(0.25, 0.4, 0.3)
+    }
+}

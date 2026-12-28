@@ -1,0 +1,251 @@
+package com.acuityframe.app.burst
+
+import java.nio.ShortBuffer
+import java.util.stream.IntStream
+import kotlin.math.exp
+import kotlin.math.floor
+
+/** One RAW16 frame. [stride] counts pixels, not bytes. */
+internal class RawFrame(private val pixels: ShortBuffer, private val stride: Int) {
+    fun readRow(y: Int, target: ShortArray, offset: Int, width: Int) {
+        pixels.duplicate().apply { position(y * stride) }.get(target, offset, width)
+    }
+}
+
+/**
+ * [colors] gives 0, 1 or 2 (red, green, blue) for each position in the repeating 2 x 2 filter.
+ * Noise variance at normalized level x is [noiseScale] * x + [noiseOffset].
+ */
+internal class RawFormat(
+    val width: Int,
+    val height: Int,
+    val colors: IntArray,
+    val black: FloatArray,
+    val white: Float,
+    val noiseScale: Float,
+    val noiseOffset: Float,
+) {
+    init {
+        require(width % 2 == 0 && height % 2 == 0)
+        require(colors.size == 4 && black.size == 4 && setOf(0, 1, 2) == colors.toSet())
+    }
+
+    fun noiseVariance(level: Float): Float = noiseScale * level.coerceAtLeast(0f) + noiseOffset
+}
+
+/**
+ * Merges a handheld RAW burst into full color at every pixel, a simplified form of
+ * Wronski et al., "Handheld Multi-Frame Super-Resolution" (arXiv 1905.03277). Hand shake places
+ * real red, green and blue samples between the reference's own, so no color has to be guessed.
+ */
+internal class BurstMerger(private val format: RawFormat, private val frames: List<RawFrame>) {
+    private val width = format.width
+    private val height = format.height
+    private val halfWidth = width / 2
+    private val halfHeight = height / 2
+    val referenceIndex: Int
+    private val flows: List<Flow?>
+    private val smoothed: List<ShortArray>
+
+    /** Reference luminance at half resolution. */
+    val reference: Plane
+
+    init {
+        require(frames.isNotEmpty())
+        // The sharpest frame has the least motion blur.
+        referenceIndex = frames.indices.maxBy { sharpness(luminance(frames[it])) }
+        val pyramid = luminance(frames[referenceIndex]).pyramid()
+        reference = pyramid.first()
+        val noise = format.noiseVariance(reference.data.average().toFloat()) / 4
+        val smooth = ArrayList<ShortArray>()
+        flows = frames.mapIndexed { index, frame ->
+            val plane = if (index == referenceIndex) reference else luminance(frame)
+            smooth.add(smooth(plane))
+            if (index == referenceIndex) null else align(pyramid, plane.pyramid(), noise)
+        }
+        smoothed = smooth
+    }
+
+    /** Writes linear, black-subtracted sensor RGB for rows [top] until [bottom]. Safe to call in parallel. */
+    fun mergeRows(top: Int, bottom: Int, rgb: FloatArray) {
+        val weights = FloatArray((bottom - top) * width * 3)
+        rgb.fill(0f, 0, weights.size)
+        val halfTop = top / 2
+        val halfRows = (bottom - 1) / 2 - halfTop + 1
+        val shiftX = FloatArray(halfRows * halfWidth)
+        val shiftY = FloatArray(halfRows * halfWidth)
+        val trust = FloatArray(halfRows * halfWidth)
+        for (index in frames.indices) {
+            val flow = flows[index]
+            if (flow == null) {
+                shiftX.fill(0f)
+                shiftY.fill(0f)
+                trust.fill(1f)
+            } else {
+                measureTrust(flow, smoothed[index], halfTop, halfRows, shiftX, shiftY, trust)
+            }
+            accumulate(frames[index], top, bottom, halfTop, shiftX, shiftY, trust, rgb, weights)
+        }
+        val black = FloatArray(3) { color ->
+            format.colors.indices.filter { format.colors[it] == color }.map { format.black[it] }.average().toFloat()
+        }
+        for (i in weights.indices) {
+            val level = black[i % 3]
+            rgb[i] = (rgb[i] / weights[i] - level) / (format.white - level)
+        }
+    }
+
+    private fun accumulate(
+        frame: RawFrame, top: Int, bottom: Int, halfTop: Int,
+        shiftX: FloatArray, shiftY: FloatArray, trust: FloatArray,
+        sums: FloatArray, weights: FloatArray,
+    ) {
+        val firstRow = (floor(top + shiftY.min()).toInt() - 1).coerceIn(0, height - 1)
+        val lastRow = (floor(bottom + shiftY.max()).toInt() + 2).coerceIn(firstRow, height - 1)
+        val raw = ShortArray((lastRow - firstRow + 1) * width)
+        for (y in firstRow..lastRow) frame.readRow(y, raw, (y - firstRow) * width, width)
+
+        for (y in top until bottom) {
+            val halfRow = (y / 2 - halfTop) * halfWidth
+            for (x in 0 until width) {
+                val half = halfRow + x / 2
+                val confidence = trust[half]
+                if (confidence == 0f) continue
+                val sourceX = x + shiftX[half]
+                val sourceY = y + shiftY[half]
+                val nearX = floor(sourceX + 0.5f).toInt()
+                val nearY = floor(sourceY + 0.5f).toInt()
+                val kernelX = ((nearX - sourceX + 0.5f) * PHASES).toInt() * 3 + 1
+                val kernelY = ((nearY - sourceY + 0.5f) * PHASES).toInt() * 3 + 1
+                val output = ((y - top) * width + x) * 3
+                for (j in -1..1) {
+                    val rawY = nearY + j
+                    if (rawY < firstRow || rawY > lastRow) continue
+                    val rowWeight = KERNEL[kernelY + j] * confidence
+                    val rawRow = (rawY - firstRow) * width
+                    val colorRow = (rawY and 1) * 2
+                    for (i in -1..1) {
+                        val rawX = nearX + i
+                        if (rawX < 0 || rawX >= width) continue
+                        val slot = output + format.colors[colorRow + (rawX and 1)]
+                        val weight = rowWeight * KERNEL[kernelX + i]
+                        sums[slot] += weight * (raw[rawRow + rawX].toInt() and 0xffff)
+                        weights[slot] += weight
+                    }
+                }
+            }
+        }
+    }
+
+    /** Rejects parts of a frame that still differ from the reference, such as moving objects. */
+    private fun measureTrust(
+        flow: Flow, other: ShortArray, halfTop: Int, halfRows: Int,
+        shiftX: FloatArray, shiftY: FloatArray, trust: FloatArray,
+    ) {
+        val own = smoothed[referenceIndex]
+        // One extra row on each side lets the minimum below agree between neighboring strips.
+        val raw = FloatArray((halfRows + 2) * halfWidth)
+        for (row in -1..halfRows) {
+            val y = (halfTop + row).coerceIn(0, halfHeight - 1)
+            for (x in 0 until halfWidth) {
+                val u = flow.sample(flow.u, (x + 0.5f) / halfWidth, (y + 0.5f) / halfHeight)
+                val v = flow.sample(flow.v, (x + 0.5f) / halfWidth, (y + 0.5f) / halfHeight)
+                if (row in 0 until halfRows) {
+                    shiftX[row * halfWidth + x] = 2 * u
+                    shiftY[row * halfWidth + x] = 2 * v
+                }
+                val sourceX = x + u
+                val sourceY = y + v
+                if (sourceX < 0 || sourceY < 0 || sourceX > halfWidth - 1 || sourceY > halfHeight - 1) continue
+                val difference = (own[y * halfWidth + x] - sample(other, sourceX, sourceY)) / LEVELS
+                val variance = maxOf(localVariance(x, y), format.noiseVariance(own[y * halfWidth + x] / LEVELS) / 4)
+                raw[(row + 1) * halfWidth + x] =
+                    (2 * exp(-difference * difference / (variance + 1e-9f)) - 0.12f).coerceIn(0f, 1f)
+            }
+        }
+        for (row in 0 until halfRows) {
+            for (x in 0 until halfWidth) {
+                var least = 1f
+                for (near in row..row + 2) {
+                    for (column in maxOf(0, x - 1)..minOf(halfWidth - 1, x + 1)) {
+                        least = minOf(least, raw[near * halfWidth + column])
+                    }
+                }
+                trust[row * halfWidth + x] = least
+            }
+        }
+    }
+
+    private fun localVariance(x: Int, y: Int): Float {
+        var sum = 0f
+        var squares = 0f
+        for (row in y - 1..y + 1) {
+            for (column in x - 1..x + 1) {
+                val value = reference.at(column, row)
+                sum += value
+                squares += value * value
+            }
+        }
+        return (squares - sum * sum / 9) / 9
+    }
+
+    private fun sample(data: ShortArray, x: Float, y: Float): Float {
+        val left = x.toInt()
+        val top = y.toInt()
+        val right = minOf(left + 1, halfWidth - 1)
+        val bottom = minOf(top + 1, halfHeight - 1)
+        val fx = x - left
+        val fy = y - top
+        return (data[top * halfWidth + left] * (1 - fx) + data[top * halfWidth + right] * fx) * (1 - fy) +
+            (data[bottom * halfWidth + left] * (1 - fx) + data[bottom * halfWidth + right] * fx) * fy
+    }
+
+    private fun luminance(frame: RawFrame): Plane {
+        val data = FloatArray(halfWidth * halfHeight)
+        val black = format.black.sum()
+        val range = 4 * format.white - black
+        IntStream.range(0, halfHeight).parallel().forEach { y ->
+            val rows = ShortArray(2 * width)
+            frame.readRow(2 * y, rows, 0, width)
+            frame.readRow(2 * y + 1, rows, width, width)
+            for (x in 0 until halfWidth) {
+                val sum = (rows[2 * x].toInt() and 0xffff) + (rows[2 * x + 1].toInt() and 0xffff) +
+                    (rows[width + 2 * x].toInt() and 0xffff) + (rows[width + 2 * x + 1].toInt() and 0xffff)
+                data[y * halfWidth + x] = (sum - black) / range
+            }
+        }
+        return Plane(halfWidth, halfHeight, data)
+    }
+
+    private fun sharpness(plane: Plane): Double = IntStream.range(0, plane.height).parallel().mapToDouble { y ->
+        var sum = 0.0
+        for (x in 0 until plane.width - 2) {
+            val step = plane.data[y * plane.width + x + 2] - plane.data[y * plane.width + x]
+            sum += step * step
+        }
+        sum
+    }.sum()
+
+    /** Stores 3 x 3 means as shorts because every frame's copy stays in memory for the merge. */
+    private fun smooth(plane: Plane): ShortArray {
+        val result = ShortArray(plane.data.size)
+        IntStream.range(0, plane.height).parallel().forEach { y ->
+            for (x in 0 until plane.width) {
+                var sum = 0f
+                for (row in y - 1..y + 1) for (column in x - 1..x + 1) sum += plane.at(column, row)
+                result[y * plane.width + x] = (sum / 9 * LEVELS).toInt().toShort()
+            }
+        }
+        return result
+    }
+
+    private companion object {
+        const val LEVELS = 32000f
+        const val PHASES = 32
+        const val KERNEL_SIGMA = 0.5f
+        val KERNEL = FloatArray((PHASES + 1) * 3) {
+            val distance = it / 3 / PHASES.toFloat() - 0.5f + it % 3 - 1
+            exp(-distance * distance / (2 * KERNEL_SIGMA * KERNEL_SIGMA))
+        }
+    }
+}

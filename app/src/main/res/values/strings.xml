@@ -57,4 +57,14 @@
     <string name="detail_load_failed">Couldn’t open photo detail</string>
     <string name="review_clarity_on">Clarity on</string>
     <string name="review_clarity_off">Clarity off</string>
+    <string name="burst_open">Burst photo</string>
+    <string name="burst_take">Take burst</string>
+    <string name="burst_unsupported">This phone doesn’t offer RAW bursts to other apps</string>
+    <string name="burst_focusing">Focusing…</string>
+    <string name="burst_focused">Focused · Ready</string>
+    <string name="burst_not_focused">Couldn’t confirm focus · Tap again or take the burst</string>
+    <string name="burst_hold_still">Hold steady…</string>
+    <string name="burst_merging">Merging frames…</string>
+    <string name="burst_saved">Saved to gallery · %1$d frames merged in %2$.1f s</string>
+    <string name="burst_failed">Couldn’t merge this burst</string>
 </resources>
