@@ -9,12 +9,14 @@ import kotlin.math.roundToInt
 /** The camera's own color decisions for the reference frame. [toSrgb] is row-major. */
 internal class ColorRendering(val gains: FloatArray, val toSrgb: FloatArray, val shading: LensShadingMap?)
 
-/** Turns merged sensor data into an sRGB picture, with sharpening that a single frame would be too noisy for. */
-internal fun renderBurst(merger: BurstMerger, format: RawFormat, color: ColorRendering): Bitmap {
+/**
+ * Turns merged sensor data into an sRGB picture, with sharpening that a single frame would be too noisy for.
+ * Brightness and color follow [phone], the phone's own photo from the same burst, at any size.
+ */
+internal fun renderBurst(merger: BurstMerger, format: RawFormat, color: ColorRendering, phone: Bitmap?): Bitmap {
     val bitmap = Bitmap.createBitmap(format.width, format.height, Bitmap.Config.ARGB_8888)
-    // shortcut: one exposure lift for the whole photo, use local tone mapping once highlights matter.
-    val sorted = merger.reference.data.filterIndexed { i, _ -> i % 101 == 0 }.sorted()
-    val exposure = (0.7f / sorted[sorted.size * 99 / 100].coerceAtLeast(0.01f) / color.gains[1]).coerceIn(1f, 4f)
+    // shortcut: one tone curve per color for the whole photo, use local tone mapping once highlights matter.
+    val tones = if (phone != null) phoneTones(merger, format, color, phone) else plainTones(merger, color)
 
     IntStream.range(0, (format.height + STRIP - 1) / STRIP).parallel().forEach { strip ->
         val first = strip * STRIP
@@ -25,7 +27,11 @@ internal fun renderBurst(merger: BurstMerger, format: RawFormat, color: ColorRen
         val rgb = FloatArray((bottom - top) * format.width * 3)
         merger.mergeRows(top, bottom, rgb)
         val pixels = IntArray((bottom - top) * format.width) { i ->
-            develop(rgb, i * 3, i % format.width, top + i / format.width, format, color, exposure)
+            var pixel = 255 shl 24
+            develop(rgb, i * 3, i % format.width, top + i / format.width, format, color) { channel, level ->
+                pixel = pixel or (tones[channel][level] shl (16 - 8 * channel))
+            }
+            pixel
         }
         sharpen(pixels, format.width)
         synchronized(bitmap) {
@@ -33,6 +39,53 @@ internal fun renderBurst(merger: BurstMerger, format: RawFormat, color: ColorRen
         }
     }
     return bitmap
+}
+
+private fun phoneTones(merger: BurstMerger, format: RawFormat, color: ColorRendering, phone: Bitmap): List<IntArray> {
+    val seen = List(3) { IntArray(LEVELS) }
+    val row = FloatArray(format.width * 3)
+    for (y in 32 until format.height step 64) {
+        merger.mergeRows(y, y + 1, row)
+        for (x in 0 until format.width) develop(row, x * 3, x, y, format, color) { channel, level -> seen[channel][level]++ }
+    }
+    val pixels = IntArray(phone.width * phone.height)
+    phone.getPixels(pixels, 0, phone.width, 0, 0, phone.width, phone.height)
+    return List(3) { channel ->
+        val wanted = IntArray(256)
+        for (pixel in pixels) wanted[pixel shr (16 - 8 * channel) and 255]++
+        matchTone(seen[channel], wanted)
+    }
+}
+
+/** Maps each linear level so that levels [seen] become as common as the 8-bit values [wanted]. */
+internal fun matchTone(seen: IntArray, wanted: IntArray): IntArray {
+    // Steps are even to the eye here, so smoothing treats shadows and highlights alike.
+    val bins = LongArray(BINS)
+    for (level in seen.indices) bins[SRGB_BIN[level]] += seen[level].toLong()
+    val seenTotal = bins.sum()
+    val wantedTotal = wanted.sumOf { it.toLong() }
+    var below = 0L
+    var value = 0
+    var wantedBelow = wanted[0].toLong()
+    val matched = IntArray(BINS) { bin ->
+        val middle = below + bins[bin] / 2
+        below += bins[bin]
+        while (value < 255 && wantedBelow * seenTotal <= middle * wantedTotal) wantedBelow += wanted[++value]
+        value
+    }
+    // Smoothing keeps gaps in either photo from turning into visible steps.
+    val smooth = IntArray(BINS) { bin ->
+        (-SMOOTHING..SMOOTHING).sumOf { matched[(bin + it).coerceIn(0, BINS - 1)] } / (2 * SMOOTHING + 1)
+    }
+    return IntArray(seen.size) { smooth[SRGB_BIN[it]] }
+}
+
+/** Used only when the phone's own photo never arrived. */
+private fun plainTones(merger: BurstMerger, color: ColorRendering): List<IntArray> {
+    val sorted = merger.reference.data.filterIndexed { i, _ -> i % 101 == 0 }.sorted()
+    val exposure = (0.8f / sorted[sorted.size * 99 / 100].coerceAtLeast(0.01f) / color.gains[1]).coerceIn(1f, 4f)
+    val tone = IntArray(LEVELS) { SRGB_BIN[(it * exposure).toInt().coerceAtMost(LEVELS - 1)] * 255 / (BINS - 1) }
+    return List(3) { tone }
 }
 
 /** Restores contrast that the lens and the merge blur away. Differences near the noise level stay as they are. */
@@ -56,18 +109,19 @@ internal fun sharpen(pixels: IntArray, width: Int) {
     }
 }
 
-private fun develop(
-    rgb: FloatArray, offset: Int, x: Int, y: Int, format: RawFormat, color: ColorRendering, exposure: Float,
-): Int {
+private inline fun develop(
+    rgb: FloatArray, offset: Int, x: Int, y: Int, format: RawFormat, color: ColorRendering,
+    write: (channel: Int, level: Int) -> Unit,
+) {
     // Clipped sensor pixels must reach 1 in every channel, or highlights turn pink.
     val r = (rgb[offset] * color.gains[0] * shade(color.shading, 0, x, y, format)).coerceIn(0f, 1f)
     val g = (rgb[offset + 1] * color.gains[1] * shade(color.shading, 1, x, y, format)).coerceIn(0f, 1f)
     val b = (rgb[offset + 2] * color.gains[2] * shade(color.shading, 3, x, y, format)).coerceIn(0f, 1f)
     val m = color.toSrgb
-    return (255 shl 24) or
-        (encode((m[0] * r + m[1] * g + m[2] * b) * exposure) shl 16) or
-        (encode((m[3] * r + m[4] * g + m[5] * b) * exposure) shl 8) or
-        encode((m[6] * r + m[7] * g + m[8] * b) * exposure)
+    for (channel in 0..2) {
+        val linear = m[channel * 3] * r + m[channel * 3 + 1] * g + m[channel * 3 + 2] * b
+        write(channel, (linear.coerceIn(0f, 1f) * (LEVELS - 1) + 0.5f).toInt())
+    }
 }
 
 private fun shade(map: LensShadingMap?, channel: Int, x: Int, y: Int, format: RawFormat): Float {
@@ -84,13 +138,12 @@ private fun shade(map: LensShadingMap?, channel: Int, x: Int, y: Int, format: Ra
         (map.getGainFactor(channel, left, bottom) * (1 - fx) + map.getGainFactor(channel, right, bottom) * fx) * fy
 }
 
-private fun encode(linear: Float): Int = SRGB[(linear.coerceIn(0f, 1f) * (SRGB.size - 1) + 0.5f).toInt()].toInt() and 255
-
 private const val STRIP = 64
-private val SRGB = ByteArray(1 shl 14) {
-    val linear = it / ((1 shl 14) - 1f)
+private const val LEVELS = 1 shl 14
+private const val BINS = 1024
+private const val SMOOTHING = 24
+private val SRGB_BIN = IntArray(LEVELS) {
+    val linear = it / (LEVELS - 1f)
     val encoded = if (linear <= 0.0031308f) 12.92f * linear else 1.055f * linear.pow(1 / 2.4f) - 0.055f
-    // A gentle S-curve deepens shadows and color, which plain sRGB leaves pale.
-    val toned = encoded + 0.4f * (encoded * encoded * (3 - 2 * encoded) - encoded)
-    (toned * 255 + 0.5f).toInt().toByte()
+    (encoded * (BINS - 1)).roundToInt().coerceAtMost(BINS - 1)
 }

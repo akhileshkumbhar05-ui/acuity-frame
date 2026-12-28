@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics as C
@@ -377,7 +378,11 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
             val plane = image.planes[0]
             RawFrame(plane.buffer.order(ByteOrder.nativeOrder()).asShortBuffer(), plane.rowStride / 2)
         })
-        val bitmap = renderBurst(merger, format, colors(settings))
+        // A small copy is enough to read its brightness and color.
+        val phone = shot.jpeg?.let { bytes ->
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = 8 })
+        }
+        val bitmap = renderBurst(merger, format, colors(settings), phone)
         try {
             savePhoto("${name}_burst.jpg") { uri ->
                 checkNotNull(contentResolver.openOutputStream(uri)).use {

@@ -1,9 +1,11 @@
 package com.acuityframe.app.burst
 
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -25,6 +27,18 @@ class BurstRendererTest {
 
         val noise = ripple(1, 20)
         assertArrayEquals(noise, noise.copyOf().also { sharpen(it, width) })
+    }
+
+    @Test
+    fun toneFollowsThePhonesPhoto() {
+        // The phone shows twice the light, so every level should end up where double that level sits in sRGB.
+        val seen = IntArray(1 shl 14) { if (it in 200 until 8000) 1 else 0 }
+        fun srgb(linear: Double) = 255 * (1.055 * linear.pow(1 / 2.4) - 0.055)
+        val wanted = IntArray(256)
+        for (level in 200 until 8000) wanted[srgb(level * 2 / 16383.0).roundToInt()]++
+        val tone = matchTone(seen, wanted)
+        for (level in 600..7000 step 100) assertEquals(srgb(level * 2 / 16383.0), tone[level].toDouble(), 3.0)
+        assertTrue(tone.asList().zipWithNext().all { (darker, lighter) -> darker <= lighter })
     }
 
     @Test
