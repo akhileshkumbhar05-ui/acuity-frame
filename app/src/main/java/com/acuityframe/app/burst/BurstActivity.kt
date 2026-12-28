@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageFormat
+import android.graphics.Matrix
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics as C
 import android.hardware.camera2.CameraDevice
@@ -381,6 +382,12 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
         // A small copy is enough to read its brightness and color.
         val phone = shot.jpeg?.let { bytes ->
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = 8 })
+        }?.let { small ->
+            // Some phones turn the pixels upright instead of tagging the file, but RAW is never turned.
+            if (small.width >= small.height) small else {
+                val turn = Matrix().apply { setRotate(-orientation().rotation) }
+                Bitmap.createBitmap(small, 0, 0, small.width, small.height, turn, false)
+            }
         }
         val bitmap = renderBurst(merger, format, colors(settings), phone)
         try {
