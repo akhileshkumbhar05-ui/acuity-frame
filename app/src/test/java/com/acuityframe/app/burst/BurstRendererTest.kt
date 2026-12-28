@@ -66,6 +66,21 @@ class BurstRendererTest {
     }
 
     @Test
+    fun colorFitKeepsSmallRedObjectsRed() {
+        // Mostly gray, with one orange-looking sample in 500 that the phone shows as red.
+        val seen = FloatArray(3000) { 0.3f }
+        val wanted = FloatArray(3000) { 0.3f }
+        for (i in 0 until 3000 step 1500) {
+            floatArrayOf(0.36f, 0.07f, 0.02f).copyInto(seen, i)
+            floatArrayOf(0.37f, 0.016f, 0.012f).copyInto(wanted, i)
+        }
+        val fit = fitColor(seen, wanted)
+        fun green(r: Float, g: Float, b: Float) = fit[3] * r + fit[4] * g + fit[5] * b
+        assertTrue("green in red ${green(0.36f, 0.07f, 0.02f)}", green(0.36f, 0.07f, 0.02f) < 0.045f)
+        assertEquals(0.3f, green(0.3f, 0.3f, 0.3f), 0.003f)
+    }
+
+    @Test
     fun stripsJoinWithoutSeams() {
         val whole = ripple(20, 40)
         val lower = whole.copyOfRange(18 * width, whole.size).also { sharpen(it, width) }

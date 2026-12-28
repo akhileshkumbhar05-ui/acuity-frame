@@ -96,9 +96,12 @@ internal fun fitColor(seen: FloatArray, wanted: FloatArray): FloatArray {
         if (brightest !in 0.002f..0.9f || target !in 0.01f..0.9f) continue
         val seenSum = seen[i] + seen[i + 1] + seen[i + 2]
         val wantedSum = wanted[i] + wanted[i + 1] + wanted[i + 2]
+        // Strong colors count more, or a small red object would be outvoted by gray walls.
+        val strength = (brightest - minOf(seen[i], seen[i + 1], seen[i + 2])) / seenSum
+        val weight = 1.0 + 100 * strength * strength
         for (row in 0..2) for (column in 0..2) {
-            a[row * 3 + column] += seen[i + row] / seenSum * (seen[i + column] / seenSum).toDouble()
-            b[row * 3 + column] += wanted[i + row] / wantedSum * (seen[i + column] / seenSum).toDouble()
+            a[row * 3 + column] += weight * seen[i + row] / seenSum * seen[i + column] / seenSum
+            b[row * 3 + column] += weight * wanted[i + row] / wantedSum * seen[i + column] / seenSum
         }
         count++
     }
