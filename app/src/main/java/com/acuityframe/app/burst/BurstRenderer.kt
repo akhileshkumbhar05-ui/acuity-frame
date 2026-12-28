@@ -13,10 +13,9 @@ internal class ColorRendering(val gains: FloatArray, val toSrgb: FloatArray, val
  * Turns merged sensor data into an sRGB picture, with sharpening that a single frame would be too noisy for.
  * Brightness and color follow [phone], the phone's own photo from the same burst, at any size but the same way up.
  */
-internal fun renderBurst(merger: BurstMerger, format: RawFormat, reported: ColorRendering, phone: Bitmap?): Bitmap {
+internal fun renderBurst(merger: BurstMerger, format: RawFormat, color: ColorRendering, phone: Bitmap?): Bitmap {
     val bitmap = Bitmap.createBitmap(format.width, format.height, Bitmap.Config.ARGB_8888)
-    // shortcut: one tone curve per color for the whole photo, use local tone mapping once highlights matter.
-    val (color, tones) = if (phone != null) followPhone(merger, format, reported, phone) else reported to plainTones(merger, reported)
+    val tones = if (phone != null) phoneTones(merger, format, color, phone) else plainTones(merger, color)
 
     IntStream.range(0, (format.height + STRIP - 1) / STRIP).parallel().forEach { strip ->
         val first = strip * STRIP
@@ -38,90 +37,42 @@ internal fun renderBurst(merger: BurstMerger, format: RawFormat, reported: Color
             bitmap.setPixels(pixels, (first - top) * format.width, format.width, 0, first, format.width, last - first)
         }
     }
+    if (phone != null) matchLocally(bitmap, phone)
     return bitmap
 }
 
-private fun followPhone(
-    merger: BurstMerger, format: RawFormat, reported: ColorRendering, phone: Bitmap,
-): Pair<ColorRendering, List<IntArray>> {
-    val pixels = IntArray(phone.width * phone.height)
-    phone.getPixels(pixels, 0, phone.width, 0, 0, phone.width, phone.height)
-    val rows = (32 until format.height step 64).associateWith { y ->
-        FloatArray(format.width * 3).also { merger.mergeRows(y, y + 1, it) }
-    }
-
-    // Averages over short runs hide small shifts between the two photos.
-    val runs = rows.size * (format.width / RUN)
-    val seen = FloatArray(runs * 3)
-    val wanted = FloatArray(runs * 3)
-    var run = 0
-    for ((y, row) in rows) for (left in 0..format.width - RUN step RUN) {
-        for (x in left until left + RUN) develop(row, x * 3, x, y, format, reported) { channel, level ->
-            seen[run + channel] += level / (LEVELS - 1f) / RUN
-        }
-        val first = left * phone.width / format.width
-        val last = maxOf(first + 1, (left + RUN) * phone.width / format.width)
-        for (x in first until last) {
-            val pixel = pixels[y * phone.height / format.height * phone.width + x]
-            for (channel in 0..2) wanted[run + channel] += LINEAR[pixel shr (16 - 8 * channel) and 255] / (last - first)
-        }
-        run += 3
-    }
-    val fit = fitColor(seen, wanted)
-    val m = reported.toSrgb
-    val color = ColorRendering(reported.gains, FloatArray(9) { i ->
-        (0..2).sumOf { (fit[i / 3 * 3 + it] * m[it * 3 + i % 3]).toDouble() }.toFloat()
-    }, reported.shading)
-
-    val levels = List(3) { IntArray(LEVELS) }
-    for ((y, row) in rows) for (x in 0 until format.width) {
-        develop(row, x * 3, x, y, format, color) { channel, level -> levels[channel][level]++ }
-    }
-    return color to List(3) { channel ->
-        val counts = IntArray(256)
-        for (pixel in pixels) counts[pixel shr (16 - 8 * channel) and 255]++
-        matchTone(levels[channel], counts)
+/** Gives every part of [bitmap] the brightness and color it has in [phone], and keeps its detail. */
+private fun matchLocally(bitmap: Bitmap, phone: Bitmap) {
+    val width = bitmap.width
+    val height = bitmap.height
+    fun rows(top: Int, count: Int) =
+        IntArray(count * width).also { bitmap.getPixels(it, 0, width, 0, top, width, count) }
+    val seen = shrink(width, height, phone.width, phone.height, ::rows)
+    val wanted = IntArray(seen.size)
+    phone.getPixels(wanted, 0, phone.width, 0, 0, phone.width, phone.height)
+    val local = LocalColor(seen, wanted, phone.width, phone.height)
+    IntStream.range(0, (height + STRIP - 1) / STRIP).parallel().forEach { strip ->
+        val top = strip * STRIP
+        val pixels = rows(top, minOf(STRIP, height - top))
+        local.apply(pixels, top, width, height)
+        synchronized(bitmap) { bitmap.setPixels(pixels, 0, width, 0, top, width, pixels.size / width) }
     }
 }
 
-/** The row-major matrix that best turns linear colors [seen] into the hues of [wanted], ignoring brightness. */
-internal fun fitColor(seen: FloatArray, wanted: FloatArray): FloatArray {
-    val a = DoubleArray(9)
-    val b = DoubleArray(9)
-    var count = 0
-    for (i in seen.indices step 3) {
-        val brightest = maxOf(seen[i], seen[i + 1], seen[i + 2])
-        val target = maxOf(wanted[i], wanted[i + 1], wanted[i + 2])
-        // Clipped or nearly black samples say little about color.
-        if (brightest !in 0.002f..0.9f || target !in 0.01f..0.9f) continue
-        val seenSum = seen[i] + seen[i + 1] + seen[i + 2]
-        val wantedSum = wanted[i] + wanted[i + 1] + wanted[i + 2]
-        // Strong colors count more, or a small red object would be outvoted by gray walls.
-        val strength = (brightest - minOf(seen[i], seen[i + 1], seen[i + 2])) / seenSum
-        val weight = 1.0 + 100 * strength * strength
-        for (row in 0..2) for (column in 0..2) {
-            a[row * 3 + column] += weight * seen[i + row] / seenSum * seen[i + column] / seenSum
-            b[row * 3 + column] += weight * wanted[i + row] / wantedSum * seen[i + column] / seenSum
-        }
-        count++
+private fun phoneTones(merger: BurstMerger, format: RawFormat, color: ColorRendering, phone: Bitmap): List<IntArray> {
+    val seen = List(3) { IntArray(LEVELS) }
+    val row = FloatArray(format.width * 3)
+    for (y in 32 until format.height step 64) {
+        merger.mergeRows(y, y + 1, row)
+        for (x in 0 until format.width) develop(row, x * 3, x, y, format, color) { channel, level -> seen[channel][level]++ }
     }
-    // A slight pull toward no change keeps scenes with few colors stable. Blue needs a stronger one,
-    // or correcting red without any blue in view turns blue into turquoise.
-    for (i in 0..8 step 4) {
-        val pull = (if (i == 8) 0.02 else 1e-3) * (count + 1)
-        a[i] += pull
-        b[i] += pull
+    val pixels = IntArray(phone.width * phone.height)
+    phone.getPixels(pixels, 0, phone.width, 0, 0, phone.width, phone.height)
+    return List(3) { channel ->
+        val wanted = IntArray(256)
+        for (pixel in pixels) wanted[pixel shr (16 - 8 * channel) and 255]++
+        matchTone(seen[channel], wanted)
     }
-    fun cofactor(row: Int, column: Int): Double {
-        val r1 = (row + 1) % 3 * 3
-        val r2 = (row + 2) % 3 * 3
-        val c1 = (column + 1) % 3
-        val c2 = (column + 2) % 3
-        return a[r1 + c1] * a[r2 + c2] - a[r1 + c2] * a[r2 + c1]
-    }
-    val determinant = (0..2).sumOf { a[it] * cofactor(0, it) }
-    // [a] is symmetric, so its inverse is its cofactors over the determinant.
-    return FloatArray(9) { i -> ((0..2).sumOf { b[i / 3 * 3 + it] * cofactor(it, i % 3) } / determinant).toFloat() }
 }
 
 /** Maps each linear level so that levels [seen] become as common as the 8-bit values [wanted]. */
@@ -208,14 +159,9 @@ private fun shade(map: LensShadingMap?, channel: Int, x: Int, y: Int, format: Ra
 private const val STRIP = 64
 private const val LEVELS = 1 shl 14
 private const val BINS = 1024
-private const val RUN = 64
 private const val SMOOTHING = 24
 private val SRGB_BIN = IntArray(LEVELS) {
     val linear = it / (LEVELS - 1f)
     val encoded = if (linear <= 0.0031308f) 12.92f * linear else 1.055f * linear.pow(1 / 2.4f) - 0.055f
     (encoded * (BINS - 1)).roundToInt().coerceAtMost(BINS - 1)
-}
-private val LINEAR = FloatArray(256) {
-    val encoded = it / 255f
-    if (encoded <= 0.04045f) encoded / 12.92f else ((encoded + 0.055f) / 1.055f).pow(2.4f)
 }

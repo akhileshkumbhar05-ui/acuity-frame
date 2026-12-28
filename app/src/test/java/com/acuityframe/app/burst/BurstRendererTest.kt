@@ -4,9 +4,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.util.Random
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -41,44 +39,6 @@ class BurstRendererTest {
         val tone = matchTone(seen, wanted)
         for (level in 600..7000 step 100) assertEquals(srgb(level * 2 / 16383.0), tone[level].toDouble(), 3.0)
         assertTrue(tone.asList().zipWithNext().all { (darker, lighter) -> darker <= lighter })
-    }
-
-    @Test
-    fun colorFitRestoresHuesDespiteDifferentBrightness() {
-        val truth = floatArrayOf(1.6f, -0.4f, -0.2f, -0.3f, 1.5f, -0.2f, 0f, -0.5f, 1.5f)
-        val random = Random(3)
-        val seen = FloatArray(3000) { 0.2f + 0.3f * random.nextFloat() }
-        fun hue(colors: FloatArray, i: Int, matrix: FloatArray): List<Float> {
-            val out = List(3) { row -> (0..2).map { matrix[row * 3 + it] * colors[i + it] }.sum() }
-            return out.map { it / out.sum() }
-        }
-        val wanted = FloatArray(seen.size)
-        for (i in seen.indices step 3) {
-            val brightness = 0.1f + 0.7f * random.nextFloat()
-            hue(seen, i, truth).forEachIndexed { channel, value -> wanted[i + channel] = value * brightness }
-        }
-        val fit = fitColor(seen, wanted)
-        val errors = (seen.indices step 3).flatMap { i -> hue(seen, i, fit).zip(hue(seen, i, truth)) { a, b -> abs(a - b) } }
-        assertTrue("average hue error ${errors.average()}", errors.average() < 0.01)
-
-        val unchanged = fitColor(FloatArray(3), FloatArray(3))
-        assertArrayEquals(floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f), unchanged, 1e-6f)
-    }
-
-    @Test
-    fun colorFitKeepsSmallRedObjectsRed() {
-        // Mostly gray, with one orange-looking sample in 500 that the phone shows as red.
-        val seen = FloatArray(3000) { 0.3f }
-        val wanted = FloatArray(3000) { 0.3f }
-        for (i in 0 until 3000 step 1500) {
-            floatArrayOf(0.36f, 0.07f, 0.02f).copyInto(seen, i)
-            floatArrayOf(0.37f, 0.016f, 0.012f).copyInto(wanted, i)
-        }
-        val fit = fitColor(seen, wanted)
-        fun green(r: Float, g: Float, b: Float) = fit[3] * r + fit[4] * g + fit[5] * b
-        assertTrue("green in red ${green(0.36f, 0.07f, 0.02f)}", green(0.36f, 0.07f, 0.02f) < 0.045f)
-        assertEquals(0.3f, green(0.3f, 0.3f, 0.3f), 0.003f)
-        assertTrue("green in blue ${green(0.1f, 0.2f, 0.6f)}", green(0.1f, 0.2f, 0.6f) < 0.23f)
     }
 
     @Test
