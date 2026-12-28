@@ -57,6 +57,11 @@
     <string name="detail_load_failed">Couldn’t open photo detail</string>
     <string name="review_clarity_on">Clarity on</string>
     <string name="review_clarity_off">Clarity off</string>
+    <string name="full_sensor_test">50 MP test</string>
+    <string name="full_sensor_start">Run test</string>
+    <string name="full_sensor_aim">Rest the phone on something steady, facing small print in bright light</string>
+    <string name="full_sensor_step">Testing %1$d of %2$d · Keep the phone still</string>
+    <string name="full_sensor_done">Test finished</string>
     <string name="burst_open">Burst photo</string>
     <string name="burst_take">Take burst</string>
     <string name="burst_unsupported">This phone doesn’t offer RAW bursts to other apps</string>

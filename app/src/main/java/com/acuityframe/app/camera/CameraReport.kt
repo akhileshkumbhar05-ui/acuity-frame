@@ -1,5 +1,9 @@
 package com.acuityframe.app.camera
 
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCharacteristics as C
@@ -52,6 +56,18 @@ internal fun cameraReport(context: Context): String {
             }
         }
     }.trim()
+}
+
+internal fun Activity.showReport(title: Int, report: String, extras: AlertDialog.Builder.() -> Unit = {}) {
+    AlertDialog.Builder(this)
+        .setTitle(title)
+        .setMessage(report)
+        .setPositiveButton(android.R.string.copy) { _, _ ->
+            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(getString(title), report))
+        }
+        .setNegativeButton(android.R.string.cancel, null)
+        .apply(extras)
+        .show()
 }
 
 private fun StringBuilder.describe(camera: C) {

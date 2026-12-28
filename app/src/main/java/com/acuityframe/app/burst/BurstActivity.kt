@@ -2,7 +2,6 @@ package com.acuityframe.app.burst
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -21,13 +20,10 @@ import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.Image
 import android.media.ImageReader
-import android.net.Uri
 import android.os.Bundle
-import android.os.Environment
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
-import android.provider.MediaStore
 import android.util.Log
 import android.util.Size
 import android.view.MotionEvent
@@ -43,6 +39,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.exifinterface.media.ExifInterface
 import com.acuityframe.app.R
+import com.acuityframe.app.camera.savePhoto
 import com.acuityframe.app.detail.PhotoOrientation
 import com.acuityframe.app.detail.PhotoPoint
 import java.nio.ByteOrder
@@ -361,7 +358,7 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
     private fun mergeAndSave(shot: Shot): Int {
         val name = "AcuityFrame_${System.currentTimeMillis()}"
         // Saved first so a failed merge never costs the photo.
-        shot.jpeg?.let { bytes -> save("${name}_phone.jpg") { uri ->
+        shot.jpeg?.let { bytes -> savePhoto("${name}_phone.jpg") { uri ->
             checkNotNull(contentResolver.openOutputStream(uri)).use { it.write(bytes) }
         } }
 
@@ -382,7 +379,7 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
         })
         val bitmap = renderBurst(merger, format, colors(settings))
         try {
-            save("${name}_burst.jpg") { uri ->
+            savePhoto("${name}_burst.jpg") { uri ->
                 checkNotNull(contentResolver.openOutputStream(uri)).use {
                     check(bitmap.compress(Bitmap.CompressFormat.JPEG, 97, it)) { "Could not encode burst photo" }
                 }
@@ -428,23 +425,6 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
             settings[CaptureResult.STATISTICS_LENS_SHADING_CORRECTION_MAP]
                 .takeIf { camera[C.SENSOR_INFO_LENS_SHADING_APPLIED] != true },
         )
-    }
-
-    private fun save(name: String, write: (Uri) -> Unit) {
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, name)
-            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Acuity Frame")
-            put(MediaStore.Images.Media.IS_PENDING, 1)
-        }
-        val uri = checkNotNull(contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
-        try {
-            write(uri)
-            contentResolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
-        } catch (error: Throwable) {
-            contentResolver.delete(uri, null, null)
-            throw error
-        }
     }
 
     // shortcut: photos are saved upright for portrait only, read the tilt sensor once landscape matters.

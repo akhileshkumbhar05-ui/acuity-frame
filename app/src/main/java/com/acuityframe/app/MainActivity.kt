@@ -3,8 +3,6 @@ package com.acuityframe.app
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -55,7 +53,9 @@ import com.acuityframe.app.burst.BurstActivity
 import com.acuityframe.app.camera.AttentionAnalyzer
 import com.acuityframe.app.camera.FocusOverlay
 import com.acuityframe.app.camera.LiveDepthEstimator
+import com.acuityframe.app.camera.FullSensorActivity
 import com.acuityframe.app.camera.cameraReport
+import com.acuityframe.app.camera.showReport
 import com.acuityframe.app.depth.DepthLabActivity
 import com.acuityframe.app.detail.PhotoPoint
 import com.acuityframe.app.detail.PhotoReviewActivity
@@ -202,16 +202,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun showCameraReport(report: String) {
-        AlertDialog.Builder(this)
-            .setTitle(R.string.camera_check)
-            .setMessage(report)
-            .setPositiveButton(android.R.string.copy) { _, _ ->
-                getSystemService(ClipboardManager::class.java)
-                    .setPrimaryClip(ClipData.newPlainText(getString(R.string.camera_check), report))
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+    private fun showCameraReport(report: String) = showReport(R.string.camera_check, report) {
+        if (Build.VERSION.SDK_INT >= 29 && BurstActivity.burstCamera(this@MainActivity) != null) {
+            setNeutralButton(R.string.full_sensor_test) { _, _ -> openCameraScreen(FullSensorActivity::class.java) }
+        }
     }
 
     private fun showPolicyChoices() {

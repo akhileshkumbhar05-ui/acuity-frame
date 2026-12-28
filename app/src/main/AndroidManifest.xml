@@ -31,6 +31,11 @@
             android:exported="false"
             android:screenOrientation="portrait"
             tools:targetApi="29" />
+        <activity
+            android:name=".camera.FullSensorActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            tools:targetApi="29" />
         <activity android:name=".depth.DepthLabActivity" android:exported="false" />
         <activity android:name=".detail.PhotoReviewActivity" android:exported="false" />
         <activity

@@ -121,6 +121,12 @@ Tap **Camera check** to list what each lens gives third-party apps: RAW, burst a
 
 The report also tries camera IDs the phone leaves out of its official list, and shows maker-specific settings whose names suggest a full-resolution sensor mode.
 
+### Test for hidden full-sensor photos
+
+**50 MP test**, in the Camera check dialog, tries to take full-sensor photos that the phone does not advertise. It needs Android 10 or newer and a back camera with RAW and burst capture. Rest the phone on something steady, facing small print in bright light, then tap **Run test**. It takes a normal photo, then tries full-size JPEG and YUV, each with and without Nothing's own remosaic setting. On other makers' phones the attempts with that setting simply fail.
+
+A large file is not proof of detail, so the test compares each result with an enlarged normal photo. It checks how long the sensor took to read out and how much detail is finer than the normal photo can hold. Tap **Copy** to share the report. The photos are in **Pictures/Acuity Frame** (`_normal.jpg` and `_full_*.jpg`). The detail limits are estimates until they have been checked on real phones.
+
 ## Take a merged burst photo
 
 **Burst photo** appears on Android 10 or newer when the back camera offers RAW and burst capture. Tap to focus, then tap **Take burst** and hold the phone normally for a moment. The app captures eight RAW frames with one exposure, aligns them, and merges them into a full-color photo on the phone. The small shifts from hand shake put real color samples between the reference frame's own, which recovers detail and lowers noise. Areas that moved are taken from the sharpest frame only. The method is a simplified form of [Handheld Multi-Frame Super-Resolution](https://arxiv.org/abs/1905.03277).
