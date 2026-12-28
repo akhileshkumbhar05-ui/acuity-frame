@@ -49,6 +49,12 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Set up Android SDK
+        if: steps.signing.outputs.ready == 'true'
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0'
+
       - name: Build, sign, and publish
         if: steps.signing.outputs.ready == 'true'
         env:
@@ -58,7 +64,6 @@ jobs:
         run: |
           set -euo pipefail
           version=$((100 + GITHUB_RUN_NUMBER))
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
           ./gradlew --no-daemon -PacuityVersionCode="$version" :app:testDebugUnitTest :app:assembleRelease
 
           output=$(mktemp -d "$RUNNER_TEMP/acuity-update.XXXXXX")
