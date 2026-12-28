@@ -105,9 +105,10 @@ internal fun fitColor(seen: FloatArray, wanted: FloatArray): FloatArray {
         }
         count++
     }
-    // A slight pull toward no change keeps scenes with few colors stable.
-    val pull = 1e-3 * (count + 1)
+    // A slight pull toward no change keeps scenes with few colors stable. Blue needs a stronger one,
+    // or correcting red without any blue in view turns blue into turquoise.
     for (i in 0..8 step 4) {
+        val pull = (if (i == 8) 0.02 else 1e-3) * (count + 1)
         a[i] += pull
         b[i] += pull
     }

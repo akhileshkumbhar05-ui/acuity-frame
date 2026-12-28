@@ -78,6 +78,7 @@ class BurstRendererTest {
         fun green(r: Float, g: Float, b: Float) = fit[3] * r + fit[4] * g + fit[5] * b
         assertTrue("green in red ${green(0.36f, 0.07f, 0.02f)}", green(0.36f, 0.07f, 0.02f) < 0.045f)
         assertEquals(0.3f, green(0.3f, 0.3f, 0.3f), 0.003f)
+        assertTrue("green in blue ${green(0.1f, 0.2f, 0.6f)}", green(0.1f, 0.2f, 0.6f) < 0.23f)
     }
 
     @Test
