@@ -5,6 +5,9 @@ import java.util.stream.IntStream
 import kotlin.math.exp
 import kotlin.math.floor
 
+/** How many seconds each step of the last merged photo took, for Camera check. */
+@Volatile internal var lastMergeSteps: String? = null
+
 /** A [share] of [size] sensor pixels around [center], starting on an even one so the color filter lines up. */
 internal fun middle(size: Int, share: Float, center: Float = 0.5f): IntRange {
     val length = (size * share).toInt() / 4 * 4
@@ -91,7 +94,8 @@ internal class BurstMerger(private val format: RawFormat, private val frames: Li
 
     /** Writes linear, black-subtracted sensor RGB for rows [top] until [bottom]. Safe to call in parallel. */
     fun mergeRows(top: Int, bottom: Int, rgb: FloatArray) {
-        for (start in top until bottom step CHUNK) mergeChunk(top, start, minOf(start + CHUNK, bottom), rgb)
+        val rows = CHUNK * scale
+        for (start in top until bottom step rows) mergeChunk(top, start, minOf(start + rows, bottom), rgb)
     }
 
     private fun mergeChunk(top: Int, start: Int, end: Int, rgb: FloatArray) {
@@ -122,6 +126,13 @@ internal class BurstMerger(private val format: RawFormat, private val frames: Li
         val shiftX = FloatArray(halfRows * halfWidth)
         val shiftY = FloatArray(halfRows * halfWidth)
         val trust = FloatArray(halfRows * halfWidth)
+        // One extra row on each side lets the minimum in measureTrust agree between neighboring strips.
+        val variances = FloatArray((halfRows + 2) * halfWidth) { i ->
+            val x = i % halfWidth
+            val y = (halfTop + i / halfWidth - 1).coerceIn(0, halfHeight - 1)
+            val own = smoothed[referenceIndex][y * halfWidth + x] / LEVELS
+            maxOf(localVariance(x, y), format.noiseVariance(own) / 4) + 1e-9f
+        }
         for (index in frames.indices) {
             val flow = flows[index]
             if (flow == null) {
@@ -129,7 +140,7 @@ internal class BurstMerger(private val format: RawFormat, private val frames: Li
                 shiftY.fill(0f)
                 trust.fill(1f)
             } else {
-                measureTrust(flow, smoothed[index], halfTop, halfRows, shiftX, shiftY, trust)
+                measureTrust(flow, smoothed[index], variances, halfTop, halfRows, shiftX, shiftY, trust)
             }
             accumulate(frames[index], top, bottom, halfTop, shiftX, shiftY, trust, rgb, weights, awayX, awayY)
         }
@@ -154,6 +165,8 @@ internal class BurstMerger(private val format: RawFormat, private val frames: Li
         val raw = ShortArray((lastRow - firstRow + 1) * rawWidth)
         for (y in firstRow..lastRow) frame.readRow(y, raw, (y - firstRow) * rawWidth, rawWidth)
 
+        val weightAt = kernel
+        val colors = format.colors
         for (y in top until bottom) {
             val halfRow = (y / (2 * scale) - halfTop) * halfWidth
             for (x in 0 until width) {
@@ -164,26 +177,62 @@ internal class BurstMerger(private val format: RawFormat, private val frames: Li
                 val sourceY = onSensor(y) + shiftY[half]
                 val nearX = floor(sourceX + 0.5f).toInt()
                 val nearY = floor(sourceY + 0.5f).toInt()
-                val kernelX = ((nearX - sourceX + 0.5f) * PHASES).toInt() * 3 + 1
-                val kernelY = ((nearY - sourceY + 0.5f) * PHASES).toInt() * 3 + 1
+                if (nearX < 0 || nearX >= rawWidth || nearY < firstRow || nearY > lastRow) continue
+                val offX = nearX - sourceX
+                val offY = nearY - sourceY
+                val kernelX = ((offX + 0.5f) * PHASES).toInt() * 3
+                val kernelY = ((offY + 0.5f) * PHASES).toInt() * 3
+                val left = if (nearX > 0) weightAt[kernelX] else 0f
+                val middle = weightAt[kernelX + 1]
+                val right = if (nearX < rawWidth - 1) weightAt[kernelX + 2] else 0f
+                val above = if (nearY > firstRow) weightAt[kernelY] * confidence else 0f
+                val level = weightAt[kernelY + 1] * confidence
+                val below = if (nearY < lastRow) weightAt[kernelY + 2] * confidence else 0f
+
+                val here = (nearY - firstRow) * rawWidth + nearX
+                // Samples past an edge weigh nothing, so any other may stand in for them.
+                val toLeft = if (nearX > 0) 1 else 0
+                val toRight = if (nearX < rawWidth - 1) 1 else 0
+                val up = if (nearY > firstRow) here - rawWidth else here
+                val down = if (nearY < lastRow) here + rawWidth else here
+
+                // Neighbors on opposite sides have the same color, so the nine samples are added in four groups.
+                val sides = left + right
+                val ends = above + below
+                val sidesAwayX = sides * offX + right - left
+                val endsAwayY = ends * offY + below - above
                 val output = ((y - top) * width + x) * 3
-                for (j in -1..1) {
-                    val rawY = nearY + j
-                    if (rawY < firstRow || rawY > lastRow) continue
-                    val rowWeight = kernel[kernelY + j] * confidence
-                    val rawRow = (rawY - firstRow) * rawWidth
-                    val colorRow = (rawY and 1) * 2
-                    for (i in -1..1) {
-                        val rawX = nearX + i
-                        if (rawX < 0 || rawX >= rawWidth) continue
-                        val slot = output + format.colors[colorRow + (rawX and 1)]
-                        val weight = rowWeight * kernel[kernelX + i]
-                        sums[slot] += weight * (raw[rawRow + rawX].toInt() and 0xffff)
-                        weights[slot] += weight
-                        awayX[slot] += weight * (rawX - sourceX)
-                        awayY[slot] += weight * (rawY - sourceY)
-                    }
-                }
+                val ownColors = (nearY and 1) * 2
+                val otherColors = 2 - ownColors
+                val column = nearX and 1
+
+                var slot = output + colors[ownColors + column]
+                var weight = level * middle
+                sums[slot] += weight * (raw[here].toInt() and 0xffff)
+                weights[slot] += weight
+                awayX[slot] += weight * offX
+                awayY[slot] += weight * offY
+
+                slot = output + colors[ownColors + 1 - column]
+                weight = level * sides
+                sums[slot] += level * (left * (raw[here - toLeft].toInt() and 0xffff) + right * (raw[here + toRight].toInt() and 0xffff))
+                weights[slot] += weight
+                awayX[slot] += level * sidesAwayX
+                awayY[slot] += weight * offY
+
+                slot = output + colors[otherColors + column]
+                weight = ends * middle
+                sums[slot] += middle * (above * (raw[up].toInt() and 0xffff) + below * (raw[down].toInt() and 0xffff))
+                weights[slot] += weight
+                awayX[slot] += weight * offX
+                awayY[slot] += middle * endsAwayY
+
+                slot = output + colors[otherColors + 1 - column]
+                sums[slot] += above * (left * (raw[up - toLeft].toInt() and 0xffff) + right * (raw[up + toRight].toInt() and 0xffff)) +
+                    below * (left * (raw[down - toLeft].toInt() and 0xffff) + right * (raw[down + toRight].toInt() and 0xffff))
+                weights[slot] += ends * sides
+                awayX[slot] += ends * sidesAwayX
+                awayY[slot] += sides * endsAwayY
             }
         }
     }
@@ -193,11 +242,10 @@ internal class BurstMerger(private val format: RawFormat, private val frames: Li
 
     /** Rejects parts of a frame that still differ from the reference, such as moving objects. */
     private fun measureTrust(
-        flow: Flow, other: ShortArray, halfTop: Int, halfRows: Int,
+        flow: Flow, other: ShortArray, variances: FloatArray, halfTop: Int, halfRows: Int,
         shiftX: FloatArray, shiftY: FloatArray, trust: FloatArray,
     ) {
         val own = smoothed[referenceIndex]
-        // One extra row on each side lets the minimum below agree between neighboring strips.
         val raw = FloatArray((halfRows + 2) * halfWidth)
         for (row in -1..halfRows) {
             val y = (halfTop + row).coerceIn(0, halfHeight - 1)
@@ -212,9 +260,8 @@ internal class BurstMerger(private val format: RawFormat, private val frames: Li
                 val sourceY = y + v
                 if (sourceX < 0 || sourceY < 0 || sourceX > halfWidth - 1 || sourceY > halfHeight - 1) continue
                 val difference = (own[y * halfWidth + x] - sample(other, sourceX, sourceY)) / LEVELS
-                val variance = maxOf(localVariance(x, y), format.noiseVariance(own[y * halfWidth + x] / LEVELS) / 4)
-                raw[(row + 1) * halfWidth + x] =
-                    (2 * exp(-difference * difference / (variance + 1e-9f)) - 0.12f).coerceIn(0f, 1f)
+                val i = (row + 1) * halfWidth + x
+                raw[i] = (2 * exp(-difference * difference / variances[i]) - 0.12f).coerceIn(0f, 1f)
             }
         }
         for (row in 0 until halfRows) {
@@ -297,7 +344,7 @@ internal class BurstMerger(private val format: RawFormat, private val frames: Li
         const val LEVELS = 32000f
         const val PHASES = 32
 
-        /** Rows merged at once, to need little memory. */
+        /** Sensor rows merged at once, to need little memory. */
         const val CHUNK = 32
         val KERNEL = kernel(0.5f)
 

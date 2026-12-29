@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.channels.FileChannel
+import java.util.stream.IntStream
 import org.tensorflow.lite.Interpreter
 
 private const val MODEL = "photo-detail.tflite"
@@ -21,6 +22,9 @@ internal fun bringOutDetail(photo: Bitmap, assets: AssetManager) {
     val small = Bitmap.createScaledBitmap(photo, photo.width / 2, photo.height / 2, true)
     val input = ByteBuffer.allocateDirect(TILE * TILE * 3 * 4).order(ByteOrder.nativeOrder())
     val output = ByteBuffer.allocateDirect(4 * TILE * TILE * 3 * 4).order(ByteOrder.nativeOrder())
+    // Copying whole tiles to and from those is much faster than one number at a time.
+    val before = FloatArray(TILE * TILE * 3)
+    val after = FloatArray(4 * before.size)
     val model = assets.openFd(MODEL).use { asset ->
         asset.createInputStream().use { it.channel.map(FileChannel.MapMode.READ_ONLY, asset.startOffset, asset.length) }
     }
@@ -29,25 +33,26 @@ internal fun bringOutDetail(photo: Bitmap, assets: AssetManager) {
         forEachTile(small.width, small.height, TILE, AROUND) { tile ->
             val pixels = IntArray(tile.width * tile.height)
             small.getPixels(pixels, 0, tile.width, tile.left, tile.top, tile.width, tile.height)
-            input.clear()
             for (y in 0 until TILE) for (x in 0 until TILE) {
                 // Small photos do not fill a tile, so their edges are repeated.
                 val pixel = pixels[minOf(y, tile.height - 1) * tile.width + minOf(x, tile.width - 1)]
-                for (c in 0..2) input.putFloat((pixel shr (16 - 8 * c) and 255) / 255f)
+                for (c in 0..2) before[(y * TILE + x) * 3 + c] = (pixel shr (16 - 8 * c) and 255) / 255f
             }
-            input.rewind()
+            input.clear()
+            input.asFloatBuffer().put(before)
             output.clear()
             interpreter.run(input, output)
+            output.rewind()
+            output.asFloatBuffer().get(after)
             val width = 2 * tile.keepColumns.count()
-            val sharp = IntArray(width * 2 * tile.keepRows.count()) { i ->
-                val row = 2 * (tile.keepRows.first - tile.top) + i / width
-                val column = 2 * (tile.keepColumns.first - tile.left) + i % width
-                var pixel = 255 shl 24
-                for (c in 0..2) {
-                    val value = output.getFloat(((row * 2 * TILE + column) * 3 + c) * 4)
-                    pixel = pixel or ((value * 255 + 0.5f).toInt().coerceIn(0, 255) shl (16 - 8 * c))
+            val sharp = IntArray(width * 2 * tile.keepRows.count())
+            IntStream.range(0, sharp.size / width).parallel().forEach { y ->
+                val from = ((2 * (tile.keepRows.first - tile.top) + y) * 2 * TILE + 2 * (tile.keepColumns.first - tile.left)) * 3
+                for (x in 0 until width) {
+                    var pixel = 255 shl 24
+                    for (c in 0..2) pixel = pixel or ((after[from + x * 3 + c] * 255 + 0.5f).toInt().coerceIn(0, 255) shl (16 - 8 * c))
+                    sharp[y * width + x] = pixel
                 }
-                pixel
             }
             photo.setPixels(sharp, 0, width, 2 * tile.keepColumns.first, 2 * tile.keepRows.first, width, sharp.size / width)
         }

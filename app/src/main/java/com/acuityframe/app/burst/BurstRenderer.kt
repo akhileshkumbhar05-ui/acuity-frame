@@ -12,9 +12,15 @@ import kotlin.math.sqrt
  * [shading] covers the whole sensor. The picture starts at the [left] and [top] share of it and is [across] by [down] large.
  */
 internal class ColorRendering(
-    val gains: FloatArray, val toSrgb: FloatArray, val shading: LensShadingMap?,
+    val gains: FloatArray, val toSrgb: FloatArray, shading: LensShadingMap?,
     val left: Float, val top: Float, val across: Float, val down: Float,
-)
+) {
+    val columns = shading?.columnCount ?: 0
+    val rows = shading?.rowCount ?: 0
+
+    /** Four for each place, because asking the map for one at a time is slow. */
+    val factors = FloatArray(shading?.gainFactorCount ?: 0).also { shading?.copyGainFactors(it, 0) }
+}
 
 /**
  * Turns merged sensor data into an sRGB picture, with sharpening that a single frame would be too noisy for.
@@ -24,7 +30,24 @@ internal fun renderBurst(merger: BurstMerger, format: RawFormat, color: ColorRen
     val width = merger.width
     val height = merger.height
     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-    val tones = if (phone != null) phoneTones(merger, color, phone) else plainTones(merger, color)
+    val levels = ShortArray(width * height * 3)
+    val spread = FloatArray(width * height)
+    IntStream.range(0, (height + STRIP - 1) / STRIP).parallel().forEach { strip ->
+        val first = strip * STRIP
+        val last = minOf(first + STRIP, height)
+        val rgb = FloatArray((last - first) * width * 3)
+        merger.mergeRows(first, last, rgb)
+        for (i in 0 until (last - first) * width) {
+            val x = i % width
+            val y = first + i / width
+            val to = first * width + i
+            develop(rgb, i * 3, x, y, merger, color) { channel, level -> levels[to * 3 + channel] = level.toShort() }
+            // Green carries most of the brightness.
+            spread[to] = color.gains[1] * shade(color, 1, x, y, merger) * (LEVELS - 1) *
+                sqrt(format.noiseVariance(rgb[i * 3 + 1]) / merger.samples)
+        }
+    }
+    val tones = if (phone != null) phoneTones(levels, width, phone) else plainTones(merger, color)
     // How much of its red, green and blue each pixel keeps, out of 255, once pale print is restored.
     val kept = ByteArray(width * height * 3)
     // Blur from the lens and sensor covers more pixels on a finer grid.
@@ -37,29 +60,19 @@ internal fun renderBurst(merger: BurstMerger, format: RawFormat, color: ColorRen
         val margin = MARGIN * reach
         val top = maxOf(0, first - margin)
         val bottom = minOf(height, last + margin)
-        val rgb = FloatArray((bottom - top) * width * 3)
-        merger.mergeRows(top, bottom, rgb)
-        val levels = ShortArray(rgb.size)
+        val from = top * width
         val pixels = IntArray((bottom - top) * width) { i ->
             var pixel = 255 shl 24
-            develop(rgb, i * 3, i % width, top + i / width, merger, color) { channel, level ->
-                levels[i * 3 + channel] = level.toShort()
-                pixel = pixel or (tones[channel][level] shl (16 - 8 * channel))
-            }
+            for (c in 0..2) pixel = pixel or (tones[c][levels[(from + i) * 3 + c].toInt()] shl (16 - 8 * c))
             pixel
-        }
-        // Green carries most of the brightness.
-        val spread = FloatArray(pixels.size) { i ->
-            color.gains[1] * shade(color, 1, i % width, top + i / width, merger) * (LEVELS - 1) *
-                sqrt(format.noiseVariance(rgb[i * 3 + 1]) / merger.samples)
         }
         val noise = FloatArray(pixels.size) { i ->
             // Four deviations each way, because tones are whole numbers.
-            fun tone(offset: Float) = tones[1][(levels[i * 3 + 1] + offset).toInt().coerceIn(0, LEVELS - 1)]
-            (tone(4 * spread[i]) - tone(-4 * spread[i])) / 8f
+            fun tone(offset: Float) = tones[1][(levels[(from + i) * 3 + 1] + offset).toInt().coerceIn(0, LEVELS - 1)]
+            (tone(4 * spread[from + i]) - tone(-4 * spread[from + i])) / 8f
         }
         sharpen(pixels, width, noise, reach)
-        keepPalePrint(levels, width, spread, tones, reach)
+        keepPalePrint(levels.copyOfRange(from * 3, bottom * width * 3), width, spread.copyOfRange(from, bottom * width), tones, reach)
             .copyInto(kept, first * width * 3, (first - top) * width * 3, (last - top) * width * 3)
         synchronized(bitmap) {
             bitmap.setPixels(pixels, (first - top) * width, width, 0, first, width, last - first)
@@ -110,12 +123,10 @@ private fun matchLocally(bitmap: Bitmap, phone: Bitmap) {
     }
 }
 
-private fun phoneTones(merger: BurstMerger, color: ColorRendering, phone: Bitmap): List<IntArray> {
+private fun phoneTones(levels: ShortArray, width: Int, phone: Bitmap): List<IntArray> {
     val seen = List(3) { IntArray(LEVELS) }
-    val row = FloatArray(merger.width * 3)
-    for (y in 32 until merger.height step 64) {
-        merger.mergeRows(y, y + 1, row)
-        for (x in 0 until merger.width) develop(row, x * 3, x, y, merger, color) { channel, level -> seen[channel][level]++ }
+    for (row in 32 * width * 3 until levels.size step 64 * width * 3) {
+        for (i in 0 until width * 3) seen[i % 3][levels[row + i].toInt()]++
     }
     val pixels = IntArray(phone.width * phone.height)
     phone.getPixels(pixels, 0, phone.width, 0, 0, phone.width, phone.height)
@@ -279,17 +290,18 @@ private inline fun develop(
 }
 
 private fun shade(color: ColorRendering, channel: Int, x: Int, y: Int, merger: BurstMerger): Float {
-    val map = color.shading ?: return 1f
-    val column = (color.left + x.toFloat() / (merger.width - 1) * color.across) * (map.columnCount - 1)
-    val row = (color.top + y.toFloat() / (merger.height - 1) * color.down) * (map.rowCount - 1)
+    if (color.columns == 0) return 1f
+    val column = (color.left + x.toFloat() / (merger.width - 1) * color.across) * (color.columns - 1)
+    val row = (color.top + y.toFloat() / (merger.height - 1) * color.down) * (color.rows - 1)
     val left = column.toInt()
     val top = row.toInt()
-    val right = minOf(left + 1, map.columnCount - 1)
-    val bottom = minOf(top + 1, map.rowCount - 1)
+    val right = minOf(left + 1, color.columns - 1)
+    val bottom = minOf(top + 1, color.rows - 1)
     val fx = column - left
     val fy = row - top
-    return (map.getGainFactor(channel, left, top) * (1 - fx) + map.getGainFactor(channel, right, top) * fx) * (1 - fy) +
-        (map.getGainFactor(channel, left, bottom) * (1 - fx) + map.getGainFactor(channel, right, bottom) * fx) * fy
+    fun factor(column: Int, row: Int) = color.factors[(row * color.columns + column) * 4 + channel]
+    return (factor(left, top) * (1 - fx) + factor(right, top) * fx) * (1 - fy) +
+        (factor(left, bottom) * (1 - fx) + factor(right, bottom) * fx) * fy
 }
 
 private const val STRIP = 64

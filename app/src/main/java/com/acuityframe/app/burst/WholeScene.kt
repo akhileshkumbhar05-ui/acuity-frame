@@ -11,6 +11,7 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Shader
 import com.acuityframe.app.detail.PhotoPart
+import java.util.stream.IntStream
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -61,12 +62,18 @@ internal fun placeInScene(
     val right = floor(minOf(width * scale.toFloat(), corners[2], corners[4]))
     val bottom = floor(minOf(height * scale.toFloat(), corners[5], corners[7]))
     val whole = Bitmap.createBitmap((right - left).toInt(), (bottom - top).toInt(), Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(whole).apply { translate(-left, -top) }
-    canvas.drawPaint(Paint(Paint.FILTER_BITMAP_FLAG).apply {
-        shader = BitmapShader(scene, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { setLocalMatrix(toWhole) }
-    })
     fadeEdges(detail)
-    canvas.drawBitmap(detail, columns.first * scale.toFloat(), rows.first * scale.toFloat(), null)
+    // This is the largest picture of all, so every core draws a part of it.
+    IntStream.range(0, BANDS).parallel().forEach { band ->
+        Canvas(whole).apply {
+            clipRect(0, band * whole.height / BANDS, whole.width, (band + 1) * whole.height / BANDS)
+            translate(-left, -top)
+            drawPaint(Paint(Paint.FILTER_BITMAP_FLAG).apply {
+                shader = BitmapShader(scene, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { setLocalMatrix(toWhole) }
+            })
+            drawBitmap(detail, columns.first * scale.toFloat(), rows.first * scale.toFloat(), null)
+        }
+    }
     fun across(column: Int) = ((column * scale - left) / whole.width).coerceIn(0f, 1f)
     fun down(row: Int) = ((row * scale - top) / whole.height).coerceIn(0f, 1f)
     return whole to PhotoPart(across(columns.first), down(rows.first), across(columns.last + 1), down(rows.last + 1))
@@ -145,4 +152,5 @@ private fun fit(points: List<FloatArray>): Placement {
 /** About three of 255 steps, squared. */
 private const val NOISE = 1.4e-4f
 private const val COLUMNS = 12
+private const val BANDS = 16
 private const val ROWS = 12

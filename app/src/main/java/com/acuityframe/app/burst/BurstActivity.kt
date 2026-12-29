@@ -56,6 +56,7 @@ import com.acuityframe.app.detail.PhotoPoint
 import com.acuityframe.app.detail.PhotoReviewActivity
 import java.nio.ByteOrder
 import java.nio.ShortBuffer
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import kotlin.math.abs
 
@@ -536,21 +537,19 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
 
         val settings = usable.last().second
         val format = rawFormat(usable.last().first, settings)
-        val merger = BurstMerger(format, usable.map { it.first.frame }, if (shot.fine) 2 else 1)
-        val scene = shot.jpeg?.let { bytes ->
-            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-            options.inJustDecodeBounds = false
-            options.inSampleSize = if (shot.whole) maxOf(options.outWidth, options.outHeight) / (merger.width / 2) else 1
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-        }?.let { small ->
-            // Some phones turn the pixels upright instead of tagging the file, but RAW is never turned.
-            val turned = shot.orientation.rotation - ExifInterface(shot.jpeg!!.inputStream()).rotationDegrees
-            if (turned == 0f) small else {
-                val turn = Matrix().apply { setRotate(-turned) }
-                Bitmap.createBitmap(small, 0, 0, small.width, small.height, turn, false)
-            }
+        val steps = StringBuilder()
+        var step = SystemClock.elapsedRealtime()
+        fun done(name: String) {
+            val now = SystemClock.elapsedRealtime()
+            steps.append(if (steps.isEmpty()) "" else ", ").append(name).append(" %.1f".format((now - step) / 1000.0))
+            step = now
         }
+        val scale = if (shot.fine) 2 else 1
+        // The phone's photo is unpacked while the frames are aligned.
+        val unpacked = CompletableFuture.supplyAsync { unpack(shot, format.width * scale / 2) }
+        val merger = BurstMerger(format, usable.map { it.first.frame }, scale)
+        val scene = unpacked.get()
+        done("align")
         val phone = scene?.let {
             // The part that was merged. Half size is enough to read its look.
             fun share(part: IntRange, size: Int, of: Int) = (part.first.toLong() * of / size).toInt() to part.count() * of / size
@@ -559,6 +558,7 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
             Bitmap.createScaledBitmap(Bitmap.createBitmap(it, left, top, width, height), merger.width / 2, merger.height / 2, true)
         }
         var bitmap = renderBurst(merger, format, colors(settings, shot), phone)
+        done("merge")
         if (shot.fine) {
             try {
                 bringOutDetail(bitmap, assets)
@@ -567,18 +567,20 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
             } catch (error: LinkageError) {
                 Log.w(TAG, "Could not bring out detail", error)
             }
+            done("detail")
         }
         var detailPart: String? = null
         if (scene != null && !shot.whole) {
             try {
                 val sensor = shot.sensor
                 val (whole, part) =
-                    placeInScene(bitmap, scene, sensor.width, sensor.height, shot.columns, shot.rows, if (shot.fine) 2 else 1)
+                    placeInScene(bitmap, scene, sensor.width, sensor.height, shot.columns, shot.rows, scale)
                 bitmap = whole
                 detailPart = part.note()
             } catch (error: OutOfMemoryError) {
                 Log.w(TAG, "Not enough memory to keep the whole scene", error)
             }
+            done("scene")
         }
         val photo = try {
             savePhoto("${name}_burst.jpg") { uri ->
@@ -596,7 +598,22 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
         } finally {
             bitmap.recycle()
         }
+        done("save")
+        lastMergeSteps = steps.toString()
         return usable.size to photo
+    }
+
+    /** The phone's own photo as the sensor lies. One that only shows how the merged photo should look can be [enough] pixels wide. */
+    private fun unpack(shot: Shot, enough: Int): Bitmap? = shot.jpeg?.let { bytes ->
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        options.inJustDecodeBounds = false
+        options.inSampleSize = if (shot.whole) maxOf(options.outWidth, options.outHeight) / enough else 1
+        val photo = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+        // Some phones turn the pixels upright instead of tagging the file, but RAW is never turned.
+        val turned = shot.orientation.rotation - ExifInterface(bytes.inputStream()).rotationDegrees
+        if (turned == 0f) return photo
+        Bitmap.createBitmap(photo, 0, 0, photo.width, photo.height, Matrix().apply { setRotate(-turned) }, false)
     }
 
     private fun rawFormat(raw: Raw, settings: CaptureResult): RawFormat {

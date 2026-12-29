@@ -60,9 +60,9 @@ Run the app's unit tests, including those for attention, with `./gradlew :app:te
 
 Two parts of the project are trained by trial and reward. Neither keeps learning on the phone, and nothing from the phone is sent anywhere.
 
-| | Steady viewfinder and video | Where to look closer |
+| | Steady viewfinder and video | Which part of the scene to examine |
 | --- | --- | --- |
-| Status | In use in the app | Experiment, off by default |
+| Status | In use in the app | Experiment, off by default, changes nothing you see |
 | Decides | Hold still, or follow the hand, and how quickly | Inspect the region with the highest priority, the one with the strongest texture, or wait |
 | Sees | How fast the phone moves (3 levels) and how much hidden border is left (3 levels) | Three yes-or-no signals: relevance and detail of the first region, detail of the second |
 | Reward | Less visible shake and sudden change | New detail seen, minus small costs for looking and waiting |
@@ -72,7 +72,7 @@ Two parts of the project are trained by trial and reward. Neither keeps learning
 
 **Steadying** needs learning because each choice has a later cost: holding still uses up the hidden border, and letting go shows the shake. On 24 simulated minutes it had not practiced on, the learned policy scored 14% less shake cost than the best single setting used all the time. The hand shake is simulated, with only its strength taken from real clips, so this is not a measurement on phones. The tests repeat the training and fail if the app's table differs from the result.
 
-**Where to look closer** comes without a trained policy. The app uses fixed rules until you [train and import one](#train-a-policy-and-try-it-on-android). It affects background analysis, not photos or videos.
+**Which part of the scene to examine** imitates eyes, which look sharply at one spot at a time. The app divides the view into a 4 × 4 grid and examines one square at a time in the background. This policy learns which square is worth examining next, by playing through recorded clips and adding up what each choice found. The result is only written to the debug log, so it does not change photos, videos or focus. The app uses fixed rules until you [train and import a policy](#train-a-policy-and-try-it-on-android).
 
 The networks that sharpen photos and video, described under [life size](#see-things-at-life-size), are not reinforcement learning. They learned by copying a larger network.
 
@@ -168,7 +168,7 @@ After setting the secrets, run **Publish Android update** once from the reposito
 
 ## Check what the phone's cameras offer
 
-Choose **⋮ → Tools → Camera check** to list what each lens gives third-party apps: RAW, burst and manual exposure support, the largest output sizes with their maximum frame rates, vendor extensions, and pixels per degree at the image center. Pixels per degree describes sampling only, so lens blur and noise can leave less real detail. The first lines show how long live detail takes, how many frames the viewfinder or last recording skipped, and how warm the phone is: the battery temperature, and how close Android says the phone is to slowing down. Android does not share the processor temperature with ordinary apps. Tap **Copy** to share the report. Phone makers can keep some modes for their own camera app, and those do not appear here.
+Choose **⋮ → Tools → Camera check** to list what each lens gives third-party apps: RAW, burst and manual exposure support, the largest output sizes with their maximum frame rates, vendor extensions, and pixels per degree at the image center. Pixels per degree describes sampling only, so lens blur and noise can leave less real detail. The first lines show how long live detail takes, how many frames the viewfinder or last recording skipped, how long each step of the last merged photo took, if you took one since opening the app, and how warm the phone is: the battery temperature, and how close Android says the phone is to slowing down. Android does not share the processor temperature with ordinary apps. Tap **Copy** to share the report. Phone makers can keep some modes for their own camera app, and those do not appear here.
 
 The report also tries camera IDs the phone leaves out of its official list, and shows maker-specific settings whose names suggest a full-resolution sensor mode.
 
@@ -180,7 +180,7 @@ A large file is not proof of detail, so the test compares each result with an en
 
 ## Take a merged burst photo
 
-**⋮ → Burst photo** appears on Android 10 or newer when the back camera offers RAW and burst capture. Tap to focus, then tap the shutter and hold the phone normally for a moment. The app captures eight RAW frames with one exposure, three times darker than the phone would choose so that white things keep their detail, aligns them, and merges them into a full-color photo on the phone. The small shifts from hand shake put real color samples between the reference frame's own, which recovers detail and lowers noise. Areas that moved are taken from the sharpest frame only. The method is a simplified form of [Handheld Multi-Frame Super-Resolution](https://arxiv.org/abs/1905.03277).
+**⋮ → Burst photo** appears on Android 10 or newer when the back camera offers RAW and burst capture. Tap to focus, then tap the shutter and hold the phone normally for a moment. The app captures eight RAW frames with one exposure, three times darker than the phone would choose so that white things keep their detail, aligns them, and merges them into a full-color photo on the phone. The small shifts from hand shake put real color samples between the reference frame's own, which recovers detail and lowers noise. Areas that moved are taken from the sharpest frame only. The method is a simplified form of [Handheld Multi-Frame Super-Resolution](https://arxiv.org/abs/1905.03277). All processor cores share the work. How long it takes depends on the phone, and **Camera check** lists the seconds spent aligning, merging, sharpening detail, placing the result in the whole scene, and saving.
 
 Each burst saves two files in **Pictures/Acuity Frame**: `_burst.jpg` is the merged result, and `_phone.jpg` is the phone's own photo, taken just before. Compare them at the same zoom. With **Life size** on, only what the screen shows is merged, so the app takes up to 16 frames and merges them onto a grid twice as fine. Around it, `_burst.jpg` keeps the rest of the scene from `_phone.jpg`, lined up with the merged part, so the whole photo has about four times the camera's pixels. A thin strip is cut off where the hand moved in between. It opens showing everything. **Life size**, a double tap or a pinch zooms in on the detailed part. With **Life size** off, tap the subject in the main viewfinder before the shutter to merge the detail around it. From the menu, the whole photo is merged at the camera's 12.6 MP-class size. Both take their brightness, color and minimum contrast from `_phone.jpg` area by area. Thin, pale print on near-white areas is then strengthened to make up for lens blur, even where `_phone.jpg` lost it. Both are saved the way the phone was held, even with auto-rotate off. The merged part has the long, narrow shape of the screen. On a phone without enough memory for the whole scene, `_burst.jpg` holds only that part.
 

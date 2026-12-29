@@ -68,6 +68,7 @@ import androidx.lifecycle.Lifecycle
 import com.acuityframe.app.attention.LearnedAttentionPolicy
 import com.acuityframe.app.attention.PolicyDocument
 import com.acuityframe.app.burst.BurstActivity
+import com.acuityframe.app.burst.lastMergeSteps
 import com.acuityframe.app.camera.AttentionAnalyzer
 import com.acuityframe.app.camera.FocusOverlay
 import com.acuityframe.app.camera.LiveDepthEstimator
@@ -338,7 +339,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun showCameraReport(report: String) = showReport(R.string.camera_check, liveDetailTime() + "\n" + report) {
+    private fun showCameraReport(report: String) = showReport(
+        R.string.camera_check,
+        listOfNotNull(liveDetailTime(), lastMergeSteps?.let { getString(R.string.merge_steps, it) }, report).joinToString("\n"),
+    ) {
         if (Build.VERSION.SDK_INT >= 29 && BurstActivity.burstCamera(this@MainActivity) != null) {
             setNeutralButton(R.string.full_sensor_test) { _, _ -> openCameraScreen(Intent(this@MainActivity, FullSensorActivity::class.java)) }
         }
