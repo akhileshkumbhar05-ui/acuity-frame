@@ -57,6 +57,8 @@ The app first requests a higher-detail preview and high-resolution JPEG. In vide
 
 The zoom comes from the lens, the physical size of the phone's screen, how far away the camera is focused, and a phone held 35 cm from the eyes. The switch shows the focus distance in use. Phones differ in how accurately they report it, and phones that do not report it are treated as focused at 1.15 m. The zoom does not change during a recording. A phone screen covers only a small part of your view, so less of the scene fits. **Camera check** lists the screen size the phone reports. If that is wrong, life size is wrong by the same ratio.
 
+While the photo viewfinder is zoomed in, it also cancels hand shake. It measures how far the picture around the spot you tapped slipped since the last frame and moves it back, using 4% of the picture on each side that it keeps hidden. Whether to hold still or follow a deliberate move was learned with Q-learning on simulated hand shake, in `SteadierTest`. The app uses the finished choices and does not keep learning. Recordings are not steadied this way. On phones where this fails, the app returns to the plain viewfinder. On phones without burst capture, a life-size photo shows those hidden 4% too.
+
 To check the size, line up an edge that runs behind the phone and continues past it. View saved photos and videos upright at the full width of the screen from the same distance to see them at life size.
 
 ### Inspect original photo detail

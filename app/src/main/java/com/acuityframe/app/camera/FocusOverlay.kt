@@ -31,6 +31,9 @@ internal class FocusOverlay(context: Context, attrs: AttributeSet) : View(contex
     private var camera: Camera? = null
     var onInspect: ((PhotoPoint) -> Unit)? = null
     var focusSize: ((PhotoPoint) -> Float)? = null
+
+    /** Where a point on the screen is in the camera's picture, both as shares of their size. */
+    var inPicture: (PhotoPoint) -> PhotoPoint = { it }
     private var pendingFocus: ListenableFuture<FocusMeteringResult>? = null
     var capturePending = false
 
@@ -112,9 +115,10 @@ internal class FocusOverlay(context: Context, attrs: AttributeSet) : View(contex
         if (!isEnabled || capturePending || width <= 0 || height <= 0) return false
 
         val normalized = PhotoPoint((point.x / width).coerceIn(0f, 1f), (point.y / height).coerceIn(0f, 1f))
-        val size = focusSize?.invoke(normalized) ?: DepthFocusMap.DEFAULT_SIZE
-        val focusArea = preview.meteringPointFactory.createPoint(point.x, point.y, size)
-        val exposurePoint = preview.meteringPointFactory.createPoint(point.x, point.y)
+        val target = inPicture(normalized)
+        val size = focusSize?.invoke(target) ?: DepthFocusMap.DEFAULT_SIZE
+        val focusArea = preview.meteringPointFactory.createPoint(target.x * width, target.y * height, size)
+        val exposurePoint = preview.meteringPointFactory.createPoint(target.x * width, target.y * height)
         val action = FocusMeteringAction.Builder(focusArea, FocusMeteringAction.FLAG_AF)
             .addPoint(exposurePoint, FocusMeteringAction.FLAG_AE)
             .disableAutoCancel()

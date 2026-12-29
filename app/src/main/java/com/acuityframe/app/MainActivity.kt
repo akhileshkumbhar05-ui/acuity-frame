@@ -65,6 +65,8 @@ import com.acuityframe.app.camera.AttentionAnalyzer
 import com.acuityframe.app.camera.FocusOverlay
 import com.acuityframe.app.camera.LiveDepthEstimator
 import com.acuityframe.app.camera.FullSensorActivity
+import com.acuityframe.app.camera.SteadyEffect
+import com.acuityframe.app.camera.SteadyView
 import com.acuityframe.app.camera.cameraReport
 import com.acuityframe.app.camera.focusedMm
 import com.acuityframe.app.camera.isNewSize
@@ -112,6 +114,10 @@ class MainActivity : ComponentActivity() {
     private var savingPhoto = false
     private var lastPhoto: Uri? = null
     private var frontCamera = false
+
+    /** Holds the photo viewfinder still, or null while the plain one is used. */
+    private var steadyView: SteadyView? = null
+    private var canSteady = true
     private var startingCamera = false
     private var permissionRequested = false
 
@@ -152,7 +158,13 @@ class MainActivity : ComponentActivity() {
             releaseCamera()
             startCamera()
         }
-        focusOverlay.onInspect = ::capturePreviewDetail
+        focusOverlay.onInspect = { point -> capturePreviewDetail(focusOverlay.inPicture(point)) }
+        focusOverlay.inPicture = { point ->
+            steadyView?.takeIf { !videoMode }?.let {
+                it.anchor = point
+                it.inPicture(point)
+            } ?: point
+        }
         lastPhoto = savedInstanceState?.getString("lastPhoto")?.let(Uri::parse)
         findViewById<Button>(R.id.review_photo).setOnClickListener {
             val uri = lastPhoto
@@ -256,7 +268,11 @@ class MainActivity : ComponentActivity() {
             distance > 5000 -> getString(R.string.size_life_far)
             else -> getString(R.string.size_life_distance, distance / 1000)
         }
-        val zoom = (wanted ?: 1f).coerceIn(limits.minZoomRatio, limits.maxZoomRatio)
+        val size = (wanted ?: 1f).coerceIn(limits.minZoomRatio, limits.maxZoomRatio)
+        // Part of the zoom is left to the viewfinder, which needs the border it hides to hold the picture still.
+        val steady = steadyView?.takeIf { !videoMode }
+        steady?.crop = size.coerceIn(1f, STEADY_CROP)
+        val zoom = size / (steady?.crop ?: 1f)
         // Changing size in the middle of a recording would look like a jump.
         if (recording == null && isNewSize(zoom, limits.zoomRatio)) camera.cameraControl.setZoomRatio(zoom)
     }
@@ -334,7 +350,14 @@ class MainActivity : ComponentActivity() {
             future.addListener({
                 if (isDestroyed || isFinishing) return@addListener
                 try {
-                    bindCamera(future.get())
+                    try {
+                        bindCamera(future.get())
+                    } catch (error: RuntimeException) {
+                        // Some phones may only refuse the steady viewfinder.
+                        if (videoMode || !canSteady) throw error
+                        stopSteadying(error)
+                        bindCamera(future.get())
+                    }
                 } catch (error: Exception) {
                     Log.w("AcuityCamera", "Could not start camera", error)
                     status.setText(R.string.camera_unavailable)
@@ -379,6 +402,11 @@ class MainActivity : ComponentActivity() {
 
         fun tryUseCases(preview: Preview, capture: UseCase?, analyzeDepth: Boolean): Camera? {
             val group = UseCaseGroup.Builder().setViewPort(viewport).addUseCase(preview)
+            // shortcut: recordings keep only the phone's own stabilization, add them once this has proved itself on phones.
+            if (!videoMode && canSteady) {
+                val view = steadyView ?: SteadyView(::stopSteadying).also { steadyView = it }
+                group.addEffect(SteadyEffect(view, ::stopSteadying))
+            }
             if (analyzeDepth) group.addUseCase(imageAnalysis)
             if (capture != null) group.addUseCase(capture)
             return try {
@@ -481,6 +509,20 @@ class MainActivity : ComponentActivity() {
         updateShutter()
     }
 
+    /** Goes back to the plain viewfinder on phones where the steady one fails. */
+    private fun stopSteadying(error: Throwable) = runOnUiThread {
+        if (!canSteady) return@runOnUiThread
+        Log.w("AcuityCamera", "Could not steady the viewfinder", error)
+        canSteady = false
+        val failed = steadyView
+        steadyView = null
+        if (!isDestroyed && previewUseCase != null && !videoMode) {
+            releaseCamera()
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) startCamera()
+        }
+        failed?.release()
+    }
+
     private fun openCameraScreen(screen: Intent) {
         if (savingPhoto || startingVideo || recording != null || finishingVideo || previewUseCase == null) return
         releaseCamera()
@@ -504,6 +546,7 @@ class MainActivity : ComponentActivity() {
         videoCapture = null
         focusOverlay.setStreaming(false)
         focusOverlay.focusSize = null
+        steadyView?.anchor = PhotoPoint(0.5f, 0.5f)
     }
 
     private fun showViewfinderStatus() {
@@ -602,7 +645,7 @@ class MainActivity : ComponentActivity() {
                 if (!isDestroyed) updateShutter()
             } else if (Build.VERSION.SDK_INT >= 29 && mergesPhotos()) {
                 savingPhoto = false
-                val zoom = camera?.cameraInfo?.zoomState?.value?.zoomRatio ?: 1f
+                val zoom = (camera?.cameraInfo?.zoomState?.value?.zoomRatio ?: 1f) * (steadyView?.crop ?: 1f)
                 openCameraScreen(BurstActivity.takePhoto(this, zoom, focusOverlay.focusPoint))
             } else {
                 takePhoto(capture)
@@ -758,5 +801,9 @@ class MainActivity : ComponentActivity() {
         analysisExecutor.execute(liveDepth::close)
         analysisExecutor.shutdown()
         super.onDestroy()
+        steadyView?.release()
     }
 }
+
+/** How much of a zoom the steady viewfinder does itself, which hides 4% of the picture on each side. */
+private const val STEADY_CROP = 1.09f
