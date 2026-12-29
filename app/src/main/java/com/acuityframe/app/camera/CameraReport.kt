@@ -5,6 +5,8 @@ import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCharacteristics as C
 import android.hardware.camera2.CameraExtensionCharacteristics as Extension
@@ -12,7 +14,9 @@ import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.params.StreamConfigurationMap
 import android.hardware.display.DisplayManager
+import android.os.BatteryManager
 import android.os.Build
+import android.os.PowerManager
 import android.util.DisplayMetrics
 import android.util.Size
 import android.view.Display
@@ -35,6 +39,8 @@ internal fun cameraReport(context: Context): String {
         emptyList()
     }
     return buildString {
+        appendLine(heat(context))
+        appendLine()
         appendLine("${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}")
         appendLine(screenSize(context))
         // Some phones answer for lenses they leave out of the official list.
@@ -110,6 +116,28 @@ private fun StringBuilder.describe(camera: C) {
         appendLine("  ${key.name} = ${runCatching { plain(camera[key]) }.getOrElse { "unreadable" }}")
     }
 }
+
+/** The battery is the only part whose temperature Android shares with every app. */
+private fun heat(context: Context): String {
+    val tenths = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        ?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
+    val power = context.getSystemService(PowerManager::class.java)
+    return heat(
+        tenths,
+        if (Build.VERSION.SDK_INT >= 29) power.currentThermalStatus else null,
+        if (Build.VERSION.SDK_INT >= 30) power.getThermalHeadroom(0) else Float.NaN,
+    )
+}
+
+/** Phones that do not know a value report 0 [tenths] of a degree or NaN [used]. At 1, the phone slows down severely. */
+internal fun heat(tenths: Int, status: Int?, used: Float): String = "Heat: " + listOfNotNull(
+    if (tenths != 0) "battery %.1f °C".format(Locale.ROOT, tenths / 10f) else "battery unknown",
+    status?.let { "slowed down: ${SLOWED.getOrElse(it) { "unknown" }}" },
+    if (used.isNaN()) null else "%.0f%% of the severe limit".format(Locale.ROOT, used * 100),
+).joinToString()
+
+/** What Android calls its thermal states, from 0. */
+private val SLOWED = listOf("no", "lightly", "moderately", "severely", "critically", "emergency", "shutting down")
 
 /** Life size depends on this, and some phones misreport it. */
 @Suppress("DEPRECATION") // The replacement needs Android 11.

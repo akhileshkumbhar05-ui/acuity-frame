@@ -334,7 +334,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun showCameraReport(report: String) = showReport(R.string.camera_check, report + "\n\n" + liveDetailTime()) {
+    private fun showCameraReport(report: String) = showReport(R.string.camera_check, liveDetailTime() + "\n" + report) {
         if (Build.VERSION.SDK_INT >= 29 && BurstActivity.burstCamera(this@MainActivity) != null) {
             setNeutralButton(R.string.full_sensor_test) { _, _ -> openCameraScreen(Intent(this@MainActivity, FullSensorActivity::class.java)) }
         }

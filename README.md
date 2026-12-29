@@ -129,7 +129,7 @@ After setting the secrets, run **Publish Android update** once from the reposito
 
 ## Check what the phone's cameras offer
 
-Choose **⋮ → Tools → Camera check** to list what each lens gives third-party apps: RAW, burst and manual exposure support, the largest output sizes with their maximum frame rates, vendor extensions, and pixels per degree at the image center. Pixels per degree describes sampling only, so lens blur and noise can leave less real detail. Tap **Copy** to share the report. Phone makers can keep some modes for their own camera app, and those do not appear here.
+Choose **⋮ → Tools → Camera check** to list what each lens gives third-party apps: RAW, burst and manual exposure support, the largest output sizes with their maximum frame rates, vendor extensions, and pixels per degree at the image center. Pixels per degree describes sampling only, so lens blur and noise can leave less real detail. The first lines show how long live detail takes and how warm the phone is: the battery temperature, and how close Android says the phone is to slowing down. Android does not share the processor temperature with ordinary apps. Tap **Copy** to share the report. Phone makers can keep some modes for their own camera app, and those do not appear here.
 
 The report also tries camera IDs the phone leaves out of its official list, and shows maker-specific settings whose names suggest a full-resolution sensor mode.
 
