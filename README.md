@@ -51,6 +51,10 @@ Tap **Take photo** to save a JPEG with the preview's framing. Tap **Video**, foc
 
 The app first requests a higher-detail preview and high-resolution JPEG. In video mode it tries the highest supported recording quality with live depth, down to HD where available. Some devices can only run capture with standard tap-to-focus. Compare original gallery files from the same position and at the same display size. Focus can preserve the detail the camera captures. Legibility also depends on how many display pixels each letter occupies, motion, and interference when photographing a screen.
 
+### See things at life size
+
+Tap **Whole scene** and choose how far the phone is from your eyes. The camera then zooms so that things on the screen look as large as they do past its edge, like looking through a window. The preview, photos and videos all use this framing. View a saved photo or video full screen from the same distance to see it at life size. A phone screen covers only a small part of your view, so less of the scene fits. To check the size, line up an edge that runs behind the phone and continues past it. If the size is slightly off, choose another distance. The size is exact for things about 1.5 m from your eyes. Nearer things look somewhat too large and farther things too small. Burst photo does not use this setting yet.
+
 ### Inspect original photo detail
 
 **Review photo** renders the whole photo near the display’s pixel size and averages source coverage when reducing it. **Clarity on** applies a mild luminance-edge adjustment to the display only. Toggle **Clarity off** to compare the same photo at the same framing and scale. The saved JPEG is unchanged. Text that occupies only a few displayed pixels can remain too small to resolve.
