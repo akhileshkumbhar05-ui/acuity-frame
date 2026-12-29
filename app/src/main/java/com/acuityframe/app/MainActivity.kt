@@ -20,6 +20,7 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Log
 import android.util.Size
+import android.view.Surface
 import android.view.View
 import android.widget.Button
 import android.widget.Switch
@@ -65,7 +66,6 @@ import com.acuityframe.app.camera.FocusOverlay
 import com.acuityframe.app.camera.LiveDepthEstimator
 import com.acuityframe.app.camera.FullSensorActivity
 import com.acuityframe.app.camera.cameraReport
-import com.acuityframe.app.camera.LIFE_SIZE
 import com.acuityframe.app.camera.focusedMm
 import com.acuityframe.app.camera.isNewSize
 import com.acuityframe.app.camera.lifeSizeZoom
@@ -126,6 +126,10 @@ class MainActivity : ComponentActivity() {
         if (uri != null) startActivity(PhotoReviewActivity.savedPhoto(this, uri))
     }
 
+    private val openScreen = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        result.data?.data?.let { lastPhoto = it }
+    }
+
     private val choosePolicyFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importPolicy(uri)
     }
@@ -156,9 +160,11 @@ class MainActivity : ComponentActivity() {
             else if (!savingPhoto) startActivity(PhotoReviewActivity.savedPhoto(this, uri))
         }
         depthButton = findViewById(R.id.open_depth_lab)
-        depthButton.setOnClickListener { openCameraScreen(DepthLabActivity::class.java) }
+        depthButton.setOnClickListener { openCameraScreen(Intent(this, DepthLabActivity::class.java)) }
         burstButton = findViewById(R.id.open_burst)
-        burstButton.setOnClickListener { openCameraScreen(BurstActivity::class.java) }
+        burstButton.setOnClickListener {
+            if (Build.VERSION.SDK_INT >= 29) openCameraScreen(BurstActivity.open(this, sizeSwitch.isChecked))
+        }
         sizeSwitch = findViewById(R.id.camera_size)
         sizeSwitch.setOnCheckedChangeListener { _, _ -> applySize() }
         findViewById<Button>(R.id.check_updates).setOnClickListener { updates.check(manual = true) }
@@ -226,7 +232,7 @@ class MainActivity : ComponentActivity() {
 
     private fun showCameraReport(report: String) = showReport(R.string.camera_check, report) {
         if (Build.VERSION.SDK_INT >= 29 && BurstActivity.burstCamera(this@MainActivity) != null) {
-            setNeutralButton(R.string.full_sensor_test) { _, _ -> openCameraScreen(FullSensorActivity::class.java) }
+            setNeutralButton(R.string.full_sensor_test) { _, _ -> openCameraScreen(Intent(this@MainActivity, FullSensorActivity::class.java)) }
         }
     }
 
@@ -475,7 +481,7 @@ class MainActivity : ComponentActivity() {
         updateShutter()
     }
 
-    private fun openCameraScreen(screen: Class<*>) {
+    private fun openCameraScreen(screen: Intent) {
         if (savingPhoto || startingVideo || recording != null || finishingVideo || previewUseCase == null) return
         releaseCamera()
         depthButton.visibility = View.GONE
@@ -483,7 +489,7 @@ class MainActivity : ComponentActivity() {
         burstButton.visibility = View.GONE
         modeButton.visibility = View.GONE
         updateShutter()
-        startActivity(Intent(this, screen).putExtra(LIFE_SIZE, sizeSwitch.isChecked))
+        openScreen.launch(screen)
     }
 
     private fun releaseCamera() {
@@ -594,11 +600,19 @@ class MainActivity : ComponentActivity() {
             if (isFinishing || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                 savingPhoto = false
                 if (!isDestroyed) updateShutter()
+            } else if (Build.VERSION.SDK_INT >= 29 && mergesPhotos()) {
+                savingPhoto = false
+                val zoom = camera?.cameraInfo?.zoomState?.value?.zoomRatio ?: 1f
+                openCameraScreen(BurstActivity.takePhoto(this, zoom, focusOverlay.focusPoint))
             } else {
                 takePhoto(capture)
             }
         }
     }
+
+    /** Life size shows more detail than one frame holds. Merged photos are upright only. */
+    private fun mergesPhotos() = sizeSwitch.isChecked && burstButton.visibility == View.VISIBLE &&
+        previewView.display?.rotation == Surface.ROTATION_0
 
     private fun takePhoto(capture: ImageCapture) {
         val values = ContentValues().apply {

@@ -33,6 +33,10 @@ internal class FocusOverlay(context: Context, attrs: AttributeSet) : View(contex
     var focusSize: ((PhotoPoint) -> Float)? = null
     private var pendingFocus: ListenableFuture<FocusMeteringResult>? = null
     var capturePending = false
+
+    /** The spot the camera was last asked to focus on, or null while it chooses for itself. */
+    var focusPoint: PhotoPoint? = null
+        private set
     private var tap: PointF? = null
     private var marker: PointF? = null
     private var requestId = 0L
@@ -67,6 +71,7 @@ internal class FocusOverlay(context: Context, attrs: AttributeSet) : View(contex
 
     fun clear() {
         requestId++
+        focusPoint = null
         pendingFocus = null
         tap = null
         removeCallbacks(hideMarker)
@@ -108,9 +113,9 @@ internal class FocusOverlay(context: Context, attrs: AttributeSet) : View(contex
 
         val normalized = PhotoPoint((point.x / width).coerceIn(0f, 1f), (point.y / height).coerceIn(0f, 1f))
         val size = focusSize?.invoke(normalized) ?: DepthFocusMap.DEFAULT_SIZE
-        val focusPoint = preview.meteringPointFactory.createPoint(point.x, point.y, size)
+        val focusArea = preview.meteringPointFactory.createPoint(point.x, point.y, size)
         val exposurePoint = preview.meteringPointFactory.createPoint(point.x, point.y)
-        val action = FocusMeteringAction.Builder(focusPoint, FocusMeteringAction.FLAG_AF)
+        val action = FocusMeteringAction.Builder(focusArea, FocusMeteringAction.FLAG_AF)
             .addPoint(exposurePoint, FocusMeteringAction.FLAG_AE)
             .disableAutoCancel()
             .build()
@@ -124,6 +129,7 @@ internal class FocusOverlay(context: Context, attrs: AttributeSet) : View(contex
         }
 
         val id = ++requestId
+        focusPoint = normalized
         marker = point
         paint.color = Color.WHITE
         invalidate()

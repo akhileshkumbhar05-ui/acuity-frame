@@ -7,9 +7,6 @@ import android.util.DisplayMetrics
 import kotlin.math.PI
 import kotlin.math.tan
 
-/** Tells a camera screen whether to open at life size. */
-internal const val LIFE_SIZE = "lifeSize"
-
 /**
  * The zoom at which things [subjectMm] from the camera look as large on [screen] as they do past its edge.
  * [shownLength] is the length on the screen, in pixels, of the whole unzoomed picture's long side.

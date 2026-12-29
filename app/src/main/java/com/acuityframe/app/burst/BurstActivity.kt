@@ -3,6 +3,7 @@ package com.acuityframe.app.burst
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -45,7 +46,6 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.Lifecycle
 import com.acuityframe.app.R
-import com.acuityframe.app.camera.LIFE_SIZE
 import com.acuityframe.app.camera.focusedMm
 import com.acuityframe.app.camera.isNewSize
 import com.acuityframe.app.camera.lifeSizeZoom
@@ -66,10 +66,15 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
         fun close() = image?.close()
     }
 
-    private class Shot(val zoom: Float) {
-        /** Zoomed in, the frames are small enough to take more and merge them more finely. */
-        val fine = zoom >= 2
-        val frames = if (fine) FINE_FRAMES else FRAMES
+    /** A picture of the middle [across] and [down] share of the [sensor]. */
+    private class Shot(sensor: Size, val across: Float, val down: Float) {
+        val columns = middle(sensor.width, across)
+        val rows = middle(sensor.height, down)
+        private val pixels = columns.count() * rows.count()
+
+        /** A small part of the sensor leaves time and memory for more frames and a finer grid. */
+        val fine = pixels <= 5_000_000
+        val frames = if (fine) (FINE_PIXELS / pixels).coerceIn(FRAMES, 2 * FRAMES) else FRAMES
         val raws = ArrayList<Raw>()
         val results = ArrayList<TotalCaptureResult>()
         var jpeg: ByteArray? = null
@@ -85,6 +90,7 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
     private lateinit var camera: C
     private lateinit var previewSize: Size
     private val lifeSize by lazy { intent.getBooleanExtra(LIFE_SIZE, false) }
+    private lateinit var root: View
     private val merging = Executors.newSingleThreadExecutor()
 
     // Everything below is used only on the camera thread.
@@ -97,6 +103,10 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
     private var jpegReader: ImageReader? = null
     private var focusArea: MeteringRectangle? = null
     private var zoom = 1f
+
+    /** Set when the shutter was already pressed on the main screen. */
+    private var takeNow = false
+    private var previewFrames = 0
     private var subjectMm: Double? = null
     private var shot: Shot? = null
     private var whenFocused: ((Boolean) -> Unit)? = null
@@ -107,8 +117,11 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
         status = findViewById(R.id.burst_status)
         shutter = findViewById(R.id.burst_shutter)
         surface = findViewById(R.id.burst_preview)
+        root = findViewById(R.id.burst_root)
+        zoom = intent.getFloatExtra(ZOOM, 1f)
+        takeNow = savedInstanceState == null && intent.getBooleanExtra(TAKE_NOW, false)
         findViewById<Button>(R.id.burst_back).setOnClickListener { finish() }
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.burst_root)) { view, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
             insets
@@ -138,8 +151,10 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
         surface.holder.setFixedSize(previewSize.width, previewSize.height)
         surface.holder.addCallback(this)
         // The preview stream is 4:3 and this screen is locked to portrait.
-        (surface.parent as View).addOnLayoutChangeListener { parent, _, _, _, _, _, _, _, _ ->
-            val width = minOf(parent.width, parent.height * 3 / 4)
+        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            val filling = (root.height - root.paddingTop - root.paddingBottom) * 3 / 4
+            // Life size fills the screen like the main viewfinder, so the sides extend past it.
+            val width = if (lifeSize) maxOf(root.width, filling) else minOf(root.width, filling)
             if (width > 0 && surface.layoutParams.width != width) {
                 surface.post {
                     surface.layoutParams = surface.layoutParams.apply {
@@ -231,9 +246,14 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
                 override fun onConfigured(ready: CameraCaptureSession) {
                     if (attempt != generation) return
                     session = ready
+                    previewFrames = 0
                     guard {
+                        if (takeNow && intent.hasExtra(FOCUS_X)) {
+                            val across = 0.5f + (intent.getFloatExtra(FOCUS_X, 0.5f) - 0.5f) * shownWidth()
+                            focusArea = focusArea(PhotoPoint(across, intent.getFloatExtra(FOCUS_Y, 0.5f)))
+                        }
                         ready.setRepeatingRequest(preview().build(), previewResults, handler)
-                        show(R.string.camera_tap_to_focus, ready = true)
+                        show(if (takeNow) R.string.burst_hold_still else R.string.camera_tap_to_focus, ready = !takeNow)
                     }
                 }
 
@@ -249,35 +269,37 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
             applyFocusAndZoom()
         }
 
-    /** The middle of a [width] x [height] sensor, starting on an even row and column so the color filter lines up. */
-    private fun middle(width: Int, height: Int, zoom: Float): Rect {
-        val shownWidth = (width / zoom).toInt() / 4 * 4
-        val shownHeight = (height / zoom).toInt() / 4 * 4
-        val left = (width - shownWidth) / 4 * 2
-        val top = (height - shownHeight) / 4 * 2
-        return Rect(left, top, left + shownWidth, top + shownHeight)
+    /** How much of the preview's width is on the screen. */
+    private fun shownWidth() = (root.width.toFloat() / surface.width).coerceAtMost(1f)
+
+    /** The part of the sensor that the preview stream covers. */
+    private fun previewArea(): Rect {
+        val sensor = checkNotNull(camera[C.SENSOR_INFO_ACTIVE_ARRAY_SIZE])
+        val columns = middle(sensor.width(), 1 / zoom)
+        val rows = middle(sensor.height(), 1 / zoom)
+        return Rect(columns.first, rows.first, columns.last + 1, rows.last + 1)
     }
 
     // RAW frames always cover the whole sensor, whatever the zoom.
     private fun cropped(image: Image, shot: Shot): Raw {
-        val area = middle(image.width, image.height, shot.zoom)
+        val width = shot.columns.count()
+        val height = shot.rows.count()
         val plane = image.planes[0]
         val stride = plane.rowStride / 2
         val pixels = plane.buffer.order(ByteOrder.nativeOrder()).asShortBuffer()
-            .apply { position(area.top * stride + area.left) }.slice()
+            .apply { position(shot.rows.first * stride + shot.columns.first) }.slice()
         val frame = RawFrame(pixels, stride)
-        if (!shot.fine) return Raw(image.timestamp, area.width(), area.height(), frame, image)
+        if (!shot.fine) return Raw(image.timestamp, width, height, frame, image)
         // The camera only has a few full-size buffers to lend.
-        val copy = ShortArray(area.width() * area.height())
-        for (y in 0 until area.height()) frame.readRow(y, copy, y * area.width(), area.width())
+        val copy = ShortArray(width * height)
+        for (y in 0 until height) frame.readRow(y, copy, y * width, width)
         val time = image.timestamp
         image.close()
-        return Raw(time, area.width(), area.height(), RawFrame(ShortBuffer.wrap(copy), area.width()), null)
+        return Raw(time, width, height, RawFrame(ShortBuffer.wrap(copy), width), null)
     }
 
     private fun CaptureRequest.Builder.applyFocusAndZoom() {
-        val sensor = checkNotNull(camera[C.SENSOR_INFO_ACTIVE_ARRAY_SIZE])
-        set(CaptureRequest.SCALER_CROP_REGION, middle(sensor.width(), sensor.height(), zoom))
+        set(CaptureRequest.SCALER_CROP_REGION, previewArea())
         val area = focusArea
         val wanted = if (area == null) CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE else CameraMetadata.CONTROL_AF_MODE_AUTO
         if (camera[C.CONTROL_AF_AVAILABLE_MODES]?.contains(wanted) == true) set(CaptureRequest.CONTROL_AF_MODE, wanted)
@@ -291,6 +313,10 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
         override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
             focusedMm(camera, result)?.let { subjectMm = it }
             applySize()
+            if (takeNow && whenFocused == null && (++previewFrames > SETTLE_FRAMES || settled(result))) {
+                takeNow = false
+                guard { lockFocus { captureFrames() } }
+            }
             // Results still in flight from an earlier focus request would report the old lock.
             if (whenFocused == null || request.tag !== whenFocused) return
             when (result[CaptureResult.CONTROL_AF_STATE]) {
@@ -298,6 +324,14 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
                 CameraMetadata.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED -> settleFocus(false)
             }
         }
+    }
+
+    /** The camera has just opened, so its exposure and color balance need a moment. */
+    private fun settled(result: CaptureResult): Boolean {
+        val exposure = result[CaptureResult.CONTROL_AE_STATE]
+        val color = result[CaptureResult.CONTROL_AWB_STATE]
+        return (exposure == CameraMetadata.CONTROL_AE_STATE_CONVERGED || exposure == CameraMetadata.CONTROL_AE_STATE_FLASH_REQUIRED) &&
+            color == CameraMetadata.CONTROL_AWB_STATE_CONVERGED
     }
 
     /** Keeps things on the screen as large as they look past its edge. */
@@ -329,17 +363,22 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
 
     private fun focusAt(point: PhotoPoint) = guard {
         if (session == null || shot != null || whenFocused != null) return@guard
-        val area = checkNotNull(camera[C.SENSOR_INFO_ACTIVE_ARRAY_SIZE])
-        val raw = orientation().rawPoint(point)
-        val shown = middle(area.width(), area.height(), zoom)
-        val side = shown.width() / 12
-        focusArea = MeteringRectangle(
-            (shown.left + raw.x * shown.width()).toInt().minus(side / 2).coerceIn(0, area.width() - side),
-            (shown.top + raw.y * shown.height()).toInt().minus(side / 2).coerceIn(0, area.height() - side),
-            side, side, MeteringRectangle.METERING_WEIGHT_MAX,
-        )
+        focusArea = focusArea(point)
         show(R.string.burst_focusing, ready = false)
         lockFocus { focused -> show(if (focused) R.string.burst_focused else R.string.burst_not_focused, ready = true) }
+    }
+
+    /** The part of the sensor around [point] in the preview. */
+    private fun focusArea(point: PhotoPoint): MeteringRectangle {
+        val sensor = checkNotNull(camera[C.SENSOR_INFO_ACTIVE_ARRAY_SIZE])
+        val raw = orientation().rawPoint(point)
+        val shown = previewArea()
+        val side = shown.width() / 12
+        return MeteringRectangle(
+            (shown.left + raw.x * shown.width()).toInt().minus(side / 2).coerceIn(0, sensor.width() - side),
+            (shown.top + raw.y * shown.height()).toInt().minus(side / 2).coerceIn(0, sensor.height() - side),
+            side, side, MeteringRectangle.METERING_WEIGHT_MAX,
+        )
     }
 
     private fun takeBurst() = guard {
@@ -351,11 +390,15 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
 
     private fun captureFrames() {
         val active = session ?: return
-        val current = Shot(zoom)
+        // The focus that just locked may have changed the distance.
+        applySize()
+        val raw = checkNotNull(rawReader)
+        // The sensor lies on its side, so its rows run across the screen.
+        val current = Shot(Size(raw.width, raw.height), 1 / zoom, shownWidth() / zoom)
         shot = current
         val requests = List(current.frames) { index ->
             checkNotNull(device).createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
-                addTarget(checkNotNull(rawReader).surface)
+                addTarget(raw.surface)
                 applyFocusAndZoom()
                 // Frames can only be averaged if they share one exposure and color balance.
                 set(CaptureRequest.CONTROL_AE_LOCK, true)
@@ -412,18 +455,21 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
                 if (shot === current) {
                     shot = null
                     show(message, ready = session != null)
-                    saved?.takeIf { lifeSize }?.let { showPhoto(it, message) }
+                    showPhoto(saved, message)
                 }
             }
         }
     }
 
     /** Fills the screen's width like the preview did, so the photo is life-size too. */
-    private fun showPhoto(photo: Uri, message: String) = runOnUiThread {
-        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    private fun showPhoto(photo: Uri?, message: String) = runOnUiThread {
+        if (!lifeSize || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@runOnUiThread
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        if (photo != null) {
+            setResult(RESULT_OK, Intent().setData(photo))
             startActivity(PhotoReviewActivity.savedPhoto(this, photo))
         }
+        if (intent.getBooleanExtra(TAKE_NOW, false)) finish()
     }
 
     private fun resumeContinuousFocus() = guard {
@@ -463,8 +509,13 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
                 val turn = Matrix().apply { setRotate(-orientation().rotation) }
                 Bitmap.createBitmap(small, 0, 0, small.width, small.height, turn, false)
             }
-        }?.let { Bitmap.createScaledBitmap(it, merger.width / 2, merger.height / 2, true) } // Enough to read its look.
-        val bitmap = renderBurst(merger, format, colors(settings, shot.zoom), phone)
+        }?.let { whole ->
+            // The phone's photo has the preview's sides too, which can extend past the screen.
+            val rows = middle(whole.height, minOf(1f, whole.width.toFloat() * merger.height / merger.width / whole.height))
+            val same = Bitmap.createBitmap(whole, 0, rows.first, whole.width, rows.count())
+            Bitmap.createScaledBitmap(same, merger.width / 2, merger.height / 2, true) // Enough to read its look.
+        }
+        val bitmap = renderBurst(merger, format, colors(settings, shot), phone)
         val photo = try {
             savePhoto("${name}_burst.jpg") { uri ->
                 checkNotNull(contentResolver.openOutputStream(uri)).use {
@@ -503,7 +554,7 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
         )
     }
 
-    private fun colors(settings: CaptureResult, zoom: Float): ColorRendering {
+    private fun colors(settings: CaptureResult, shot: Shot): ColorRendering {
         val gains = checkNotNull(settings[CaptureResult.COLOR_CORRECTION_GAINS])
         val matrix = checkNotNull(settings[CaptureResult.COLOR_CORRECTION_TRANSFORM])
         return ColorRendering(
@@ -511,7 +562,8 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
             FloatArray(9) { matrix.getElement(it % 3, it / 3).toFloat() },
             settings[CaptureResult.STATISTICS_LENS_SHADING_CORRECTION_MAP]
                 .takeIf { camera[C.SENSOR_INFO_LENS_SHADING_APPLIED] != true },
-            zoom,
+            shot.across,
+            shot.down,
         )
     }
 
@@ -567,7 +619,22 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
     companion object {
         private const val TAG = "AcuityBurst"
         private const val FRAMES = 8
-        private const val FINE_FRAMES = 16
+        private const val FINE_PIXELS = 36_000_000
+        private const val SETTLE_FRAMES = 45
+        private const val LIFE_SIZE = "lifeSize"
+        private const val ZOOM = "zoom"
+        private const val TAKE_NOW = "takeNow"
+        private const val FOCUS_X = "focusX"
+        private const val FOCUS_Y = "focusY"
+
+        fun open(context: Context, lifeSize: Boolean): Intent =
+            Intent(context, BurstActivity::class.java).putExtra(LIFE_SIZE, lifeSize)
+
+        /** Takes a life-size photo straight away, focused on [focus] in the main viewfinder, and returns its address. */
+        internal fun takePhoto(context: Context, zoom: Float, focus: PhotoPoint?): Intent =
+            open(context, lifeSize = true).putExtra(TAKE_NOW, true).putExtra(ZOOM, zoom).apply {
+                if (focus != null) putExtra(FOCUS_X, focus.x).putExtra(FOCUS_Y, focus.y)
+            }
         private const val FOCUS_WAIT_MS = 2000L
         private const val CAPTURE_WAIT_MS = 8000L
 

@@ -5,6 +5,13 @@ import java.util.stream.IntStream
 import kotlin.math.exp
 import kotlin.math.floor
 
+/** The middle [share] of [size] sensor pixels, starting on an even one so the color filter lines up. */
+internal fun middle(size: Int, share: Float): IntRange {
+    val length = (size * share).toInt() / 4 * 4
+    val start = (size - length) / 4 * 2
+    return start until start + length
+}
+
 /** One RAW16 frame. [stride] counts pixels, not bytes. */
 internal class RawFrame(private val pixels: ShortBuffer, private val stride: Int) {
     fun readRow(y: Int, target: ShortArray, offset: Int, width: Int) {

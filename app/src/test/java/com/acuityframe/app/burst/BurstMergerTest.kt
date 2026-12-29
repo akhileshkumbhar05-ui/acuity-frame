@@ -5,6 +5,7 @@ import org.junit.Test
 import java.nio.ShortBuffer
 import java.util.Random
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -103,6 +104,15 @@ class BurstMergerTest {
             fineError += (fineRows[(y * fine.width + x) * 3 + color] - expected).pow(2)
         }
         assertTrue("fine $fineError, enlarged $enlargedError", fineError < 0.7 * enlargedError)
+    }
+
+    @Test
+    fun croppingKeepsTheColorFilterAndTheMiddle() {
+        for (size in listOf(3072, 4096)) for (share in listOf(1f, 0.531f, 0.26f)) {
+            val part = middle(size, share)
+            assertTrue("$part of $size", part.first % 2 == 0 && part.count() % 4 == 0 && part.first >= 0 && part.last < size)
+            assertTrue("$part of $size", abs(part.first + part.last + 1 - size) <= 4 && abs(part.count() - size * share) <= 4)
+        }
     }
 
     @Test
