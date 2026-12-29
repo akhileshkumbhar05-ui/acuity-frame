@@ -10,7 +10,10 @@ import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Shader
+import com.acuityframe.app.detail.PhotoPart
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.hypot
 
 /** A turn and change of size by ([along], [aside]), then a move by [x] and [y] pixels. */
@@ -22,12 +25,11 @@ internal class Placement(val along: Float, val aside: Float, val x: Float, val y
 /**
  * Puts [detail] back into the phone's photo of the whole [scene], which was taken a moment earlier.
  * [detail] has [scale] pixels for each sensor pixel and covers [columns] and [rows] of a sensor [width] by [height].
- * Changes the edges of [detail].
+ * Changes the edges of [detail]. Returns the photo and where the detail is in it.
  */
 internal fun placeInScene(
     detail: Bitmap, scene: Bitmap, width: Int, height: Int, columns: IntRange, rows: IntRange, scale: Int,
-): Bitmap {
-    val whole = Bitmap.createBitmap(width * scale, height * scale, Bitmap.Config.ARGB_8888)
+): Pair<Bitmap, PhotoPart> {
     val toSensor = Matrix().apply { setScale(width / scene.width.toFloat(), height / scene.height.toFloat()) }
     // Both around the detail, with one pixel for each sensor pixel.
     val around = Bitmap.createBitmap(columns.count(), rows.count(), Bitmap.Config.ARGB_8888)
@@ -50,14 +52,24 @@ internal fun placeInScene(
         postTranslate(columns.first.toFloat(), rows.first.toFloat())
         postScale(scale.toFloat(), scale.toFloat())
     }
-    val canvas = Canvas(whole)
-    // Moving the scene leaves a sliver along the sides, which its last pixels fill.
+    // Moving the scene uncovers a sliver along some sides, which is cut off.
+    val w = scene.width.toFloat()
+    val h = scene.height.toFloat()
+    val corners = floatArrayOf(0f, 0f, w, 0f, w, h, 0f, h).also(toWhole::mapPoints)
+    val left = ceil(maxOf(0f, corners[0], corners[6]))
+    val top = ceil(maxOf(0f, corners[1], corners[3]))
+    val right = floor(minOf(width * scale.toFloat(), corners[2], corners[4]))
+    val bottom = floor(minOf(height * scale.toFloat(), corners[5], corners[7]))
+    val whole = Bitmap.createBitmap((right - left).toInt(), (bottom - top).toInt(), Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(whole).apply { translate(-left, -top) }
     canvas.drawPaint(Paint(Paint.FILTER_BITMAP_FLAG).apply {
         shader = BitmapShader(scene, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { setLocalMatrix(toWhole) }
     })
     fadeEdges(detail)
     canvas.drawBitmap(detail, columns.first * scale.toFloat(), rows.first * scale.toFloat(), null)
-    return whole
+    fun across(column: Int) = ((column * scale - left) / whole.width).coerceIn(0f, 1f)
+    fun down(row: Int) = ((row * scale - top) / whole.height).coerceIn(0f, 1f)
+    return whole to PhotoPart(across(columns.first), down(rows.first), across(columns.last + 1), down(rows.last + 1))
 }
 
 private fun brightness(picture: Bitmap): Plane {
@@ -104,7 +116,10 @@ internal fun findPlacement(detail: Plane, scene: Plane): Placement {
         val now = placement
         placement = fit(points.sortedBy { hypot(now.mapX(it[0], it[1]) - it[2], now.mapY(it[0], it[1]) - it[3]) }.take(points.size / 2))
     }
-    val believable = abs(placement.along - 1) < 0.05f && abs(placement.aside) < 0.05f
+    val x = detail.width / 2f
+    val y = detail.height / 2f
+    val believable = abs(placement.along - 1) < 0.05f && abs(placement.aside) < 0.05f &&
+        abs(placement.mapX(x, y) - x) < x / 2 && abs(placement.mapY(x, y) - y) < y / 2
     return if (believable) placement else Placement(1f, 0f, 0f, 0f)
 }
 

@@ -52,7 +52,6 @@ import com.acuityframe.app.camera.isNewSize
 import com.acuityframe.app.camera.lifeSizeZoom
 import com.acuityframe.app.camera.savePhoto
 import com.acuityframe.app.detail.PhotoOrientation
-import com.acuityframe.app.detail.PhotoPart
 import com.acuityframe.app.detail.PhotoPoint
 import com.acuityframe.app.detail.PhotoReviewActivity
 import java.nio.ByteOrder
@@ -573,11 +572,10 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
         if (scene != null && !shot.whole) {
             try {
                 val sensor = shot.sensor
-                bitmap = placeInScene(bitmap, scene, sensor.width, sensor.height, shot.columns, shot.rows, if (shot.fine) 2 else 1)
-                detailPart = PhotoPart(
-                    shot.columns.first.toFloat() / sensor.width, shot.rows.first.toFloat() / sensor.height,
-                    (shot.columns.last + 1f) / sensor.width, (shot.rows.last + 1f) / sensor.height,
-                ).note()
+                val (whole, part) =
+                    placeInScene(bitmap, scene, sensor.width, sensor.height, shot.columns, shot.rows, if (shot.fine) 2 else 1)
+                bitmap = whole
+                detailPart = part.note()
             } catch (error: OutOfMemoryError) {
                 Log.w(TAG, "Not enough memory to keep the whole scene", error)
             }
