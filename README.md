@@ -59,6 +59,8 @@ The zoom comes from the lens, the physical size of the phone's screen, how far a
 
 While the viewfinder is zoomed in, it also cancels hand shake, and recordings are steadied the same way. It measures how far the picture around the spot you tapped slipped since the last frame and moves it back, using up to 12% of the picture on each side that it keeps hidden. Deliberate moves are followed with a gentle start and stop. Whether to hold still or follow a deliberate move was learned with Q-learning on simulated hand shake, in `SteadierTest`. The app uses the finished choices and does not keep learning. On phones where this fails, the app returns to the plain viewfinder and recording.
 
+While **Life size** is on, small neural networks on the phone also bring out detail. One sharpens every frame of the viewfinder and of videos on the graphics chip. It turns itself off if it takes more than 12 ms a frame, and **Camera check** shows the time. A larger one sharpens merged photos after they are taken. Both learned to imitate [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) with some added contrast, using generated text, [Open Images](https://storage.googleapis.com/openimages/web/index.html) photos (CC BY 2.0) and pictures taken with this app. They make edges cleaner and print stronger, but cannot restore letters the camera did not resolve. A copy of the Real-ESRGAN license is bundled with the app.
+
 To check the size, line up an edge that runs behind the phone and continues past it. View saved photos and videos at the full size of the screen, held the way they were taken, from the same distance to see them at life size.
 
 ### Inspect original photo detail

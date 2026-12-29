@@ -538,6 +538,15 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
             Bitmap.createScaledBitmap(same, merger.width / 2, merger.height / 2, true) // Enough to read its look.
         }
         val bitmap = renderBurst(merger, format, colors(settings, shot), phone)
+        if (shot.fine) {
+            try {
+                bringOutDetail(bitmap, assets)
+            } catch (error: Exception) {
+                Log.w(TAG, "Could not bring out detail", error)
+            } catch (error: LinkageError) {
+                Log.w(TAG, "Could not bring out detail", error)
+            }
+        }
         val photo = try {
             savePhoto("${name}_burst.jpg") { uri ->
                 checkNotNull(contentResolver.openOutputStream(uri)).use {

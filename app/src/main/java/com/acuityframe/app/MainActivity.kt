@@ -71,6 +71,7 @@ import com.acuityframe.app.burst.BurstActivity
 import com.acuityframe.app.camera.AttentionAnalyzer
 import com.acuityframe.app.camera.FocusOverlay
 import com.acuityframe.app.camera.LiveDepthEstimator
+import com.acuityframe.app.camera.LiveDetail
 import com.acuityframe.app.camera.FullSensorActivity
 import com.acuityframe.app.camera.SteadyEffect
 import com.acuityframe.app.camera.SteadyView
@@ -132,6 +133,7 @@ class MainActivity : ComponentActivity() {
     /** Holds the viewfinder and recordings still, or null while the plain one is used. */
     private var steadyView: SteadyView? = null
     private var takingPlainPhoto = false
+    private val liveDetail by lazy { LiveDetail.read(assets.open("live-detail.bin").use { it.readBytes() }) }
     private var canSteady = true
     private var startingCamera = false
     private var permissionRequested = false
@@ -332,11 +334,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun showCameraReport(report: String) = showReport(R.string.camera_check, report) {
+    private fun showCameraReport(report: String) = showReport(R.string.camera_check, report + "\n\n" + liveDetailTime()) {
         if (Build.VERSION.SDK_INT >= 29 && BurstActivity.burstCamera(this@MainActivity) != null) {
             setNeutralButton(R.string.full_sensor_test) { _, _ -> openCameraScreen(Intent(this@MainActivity, FullSensorActivity::class.java)) }
         }
     }
+
+    private fun liveDetailTime() = steadyView?.detailMillis
+        ?.let { getString(R.string.live_detail_time, it) } ?: getString(R.string.live_detail_off)
 
     private fun showPolicyChoices() {
         AlertDialog.Builder(this)
@@ -494,7 +499,7 @@ class MainActivity : ComponentActivity() {
         fun tryUseCases(preview: Preview, capture: UseCase?, analyzeDepth: Boolean): Camera? {
             val group = UseCaseGroup.Builder().setViewPort(viewport).addUseCase(preview)
             if (steady) {
-                val view = steadyView ?: SteadyView(::stopSteadying).also { steadyView = it }
+                val view = steadyView ?: SteadyView(liveDetail, ::stopSteadying).also { steadyView = it }
                 group.addEffect(SteadyEffect(view, capture is VideoCapture<*>, ::stopSteadying))
             } else {
                 steadyView?.release()
@@ -542,7 +547,11 @@ class MainActivity : ComponentActivity() {
             val qualities = Recorder.getVideoCapabilities(info).getSupportedQualities(DynamicRange.SDR)
             for (analyzeDepth in listOf(true, false)) {
                 for (quality in qualities.filter { !analyzeDepth || it != Quality.SD || qualities.size == 1 }) {
-                    val recorder = Recorder.Builder().setQualitySelector(QualitySelector.from(quality)).build()
+                    val recorder = Recorder.Builder()
+                        .setQualitySelector(QualitySelector.from(quality))
+                        // Compression at the usual rate would remove the detail again.
+                        .setTargetVideoEncodingBitRate(if (quality == Quality.UHD) 50_000_000 else 20_000_000)
+                        .build()
                     val capture = VideoCapture.Builder(recorder)
                         .setTargetRotation(viewport.rotation)
                         .setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY)

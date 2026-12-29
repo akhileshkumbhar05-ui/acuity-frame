@@ -11,6 +11,8 @@
     <string name="camera_starting">Starting camera…</string>
     <string name="camera_unavailable">Camera unavailable</string>
     <string name="camera_check">Camera check</string>
+    <string name="live_detail_time">Live detail: %1$.1f ms a frame</string>
+    <string name="live_detail_off">Live detail: off</string>
     <string name="camera_tap_to_focus">Tap to focus</string>
     <string name="camera_focus_unavailable">Tap to focus is unavailable on this camera</string>
     <string name="photo_take">Take photo</string>
