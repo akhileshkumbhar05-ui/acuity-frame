@@ -1,6 +1,7 @@
 package com.acuityframe.app.camera
 
 import android.content.Context
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import org.tensorflow.lite.Interpreter
@@ -79,6 +80,8 @@ internal class LiveDepthEstimator(context: Context) {
 
     private fun infer(binding: Any, now: Long) {
         try {
+            // The model's own threads inherit this. Finding depth can wait, but the next frame of a video cannot.
+            if (interpreter == null) Process.setThreadPriority(5 * Process.THREAD_PRIORITY_LESS_FAVORABLE)
             val model = interpreter ?: openModel().also { interpreter = it }
             input.rewind()
             output.clear()

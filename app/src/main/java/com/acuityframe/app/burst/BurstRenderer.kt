@@ -9,10 +9,11 @@ import kotlin.math.sqrt
 
 /**
  * The camera's own color decisions for the reference frame. [toSrgb] is row-major.
- * [shading] covers the whole sensor, and the picture is the middle [across] and [down] share of it.
+ * [shading] covers the whole sensor. The picture starts at the [left] and [top] share of it and is [across] by [down] large.
  */
 internal class ColorRendering(
-    val gains: FloatArray, val toSrgb: FloatArray, val shading: LensShadingMap?, val across: Float, val down: Float,
+    val gains: FloatArray, val toSrgb: FloatArray, val shading: LensShadingMap?,
+    val left: Float, val top: Float, val across: Float, val down: Float,
 )
 
 /**
@@ -279,9 +280,8 @@ private inline fun develop(
 
 private fun shade(color: ColorRendering, channel: Int, x: Int, y: Int, merger: BurstMerger): Float {
     val map = color.shading ?: return 1f
-    fun onSensor(position: Int, size: Int, share: Float) = 0.5f + (position.toFloat() / (size - 1) - 0.5f) * share
-    val column = onSensor(x, merger.width, color.across) * (map.columnCount - 1)
-    val row = onSensor(y, merger.height, color.down) * (map.rowCount - 1)
+    val column = (color.left + x.toFloat() / (merger.width - 1) * color.across) * (map.columnCount - 1)
+    val row = (color.top + y.toFloat() / (merger.height - 1) * color.down) * (map.rowCount - 1)
     val left = column.toInt()
     val top = row.toInt()
     val right = minOf(left + 1, map.columnCount - 1)

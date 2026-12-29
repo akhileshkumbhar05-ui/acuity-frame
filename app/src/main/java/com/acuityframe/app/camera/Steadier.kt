@@ -59,6 +59,32 @@ internal class Steadier(private val choose: (situation: Int) -> Int = LEARNED::g
     }
 }
 
+/** Counts frames that went missing between the camera and the screen, and those that followed a slow one. */
+internal class Pace {
+    @Volatile var frames = 0
+        private set
+    @Volatile var skipped = 0
+        private set
+    @Volatile var afterSlow = 0
+        private set
+    private var lastTime = 0L
+    private var lastGap = 0L
+    private var lastWork = 0L
+
+    /** Takes when a frame was captured and how long it took to draw, in nanoseconds. */
+    fun add(time: Long, work: Long) {
+        val gap = time - lastTime
+        if (frames > 1 && gap > lastGap * 3 / 2) {
+            skipped++
+            if (lastWork > lastGap * 9 / 10) afterSlow++
+        }
+        frames++
+        lastTime = time
+        lastGap = gap
+        lastWork = work
+    }
+}
+
 /** Measures how far a small picture slips from one frame to the next. */
 internal class SlipMeter {
     private var last: List<Plane>? = null

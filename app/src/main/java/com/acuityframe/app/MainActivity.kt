@@ -201,7 +201,11 @@ class MainActivity : ComponentActivity() {
         menuButton = findViewById(R.id.camera_menu)
         menuButton.setOnClickListener { showMenu() }
         sizeSwitch = findViewById(R.id.camera_size)
-        sizeSwitch.setOnCheckedChangeListener { _, _ -> applySize() }
+        sizeSwitch.isChecked = getPreferences(MODE_PRIVATE).getBoolean(LIFE_SIZE, true)
+        sizeSwitch.setOnCheckedChangeListener { _, on ->
+            getPreferences(MODE_PRIVATE).edit().putBoolean(LIFE_SIZE, on).apply()
+            applySize()
+        }
         savedInstanceState?.getString("policyDocument")?.let { text ->
             applyPolicy(text, PolicyDocument.parse(text))
         }
@@ -340,8 +344,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun liveDetailTime() = steadyView?.detailMillis
-        ?.let { getString(R.string.live_detail_time, it) } ?: getString(R.string.live_detail_off)
+    private fun liveDetailTime(): String {
+        val view = steadyView ?: return getString(R.string.live_detail_off)
+        val time = view.detailMillis?.let { getString(R.string.live_detail_time, it) } ?: getString(R.string.live_detail_off)
+        val pace = view.pace
+        return "$time\n${getString(R.string.live_pace, pace.skipped, pace.frames, pace.afterSlow)}"
+    }
 
     private fun showPolicyChoices() {
         AlertDialog.Builder(this)
@@ -776,15 +784,15 @@ class MainActivity : ComponentActivity() {
             } else if (Build.VERSION.SDK_INT >= 29 && mergesPhotos()) {
                 savingPhoto = false
                 val zoom = (camera?.cameraInfo?.zoomState?.value?.zoomRatio ?: 1f) * (steadyView?.crop ?: 1f)
-                openCameraScreen(BurstActivity.takePhoto(this, zoom, focusOverlay.focusPoint))
+                openCameraScreen(BurstActivity.takePhoto(this, sizeSwitch.isChecked, zoom, focusOverlay.focusPoint))
             } else {
                 takePhoto(capture)
             }
         }
     }
 
-    /** Life size shows more detail than one frame holds. Merged photos are upright only. */
-    private fun mergesPhotos() = sizeSwitch.isChecked && canMergePhotos &&
+    /** Life size shows more detail than one frame holds, and so does a tapped subject seen up close. */
+    private fun mergesPhotos() = (sizeSwitch.isChecked || focusOverlay.focusPoint != null) && canMergePhotos &&
         previewView.display?.rotation == Surface.ROTATION_0
 
     private fun takePhoto(capture: ImageCapture) {
@@ -961,3 +969,5 @@ class MainActivity : ComponentActivity() {
 
 /** How much of a zoom the steady viewfinder does itself, which hides 12% of the picture on each side. */
 private const val STEADY_CROP = 1.33f
+
+private const val LIFE_SIZE = "lifeSize"

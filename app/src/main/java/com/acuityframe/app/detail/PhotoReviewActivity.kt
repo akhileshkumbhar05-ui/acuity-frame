@@ -26,7 +26,10 @@ class PhotoReviewActivity : ComponentActivity() {
     private lateinit var instruction: TextView
     private lateinit var clarityButton: Button
     private var clarityEnabled = true
+    private lateinit var sizeButton: Button
     private var renderedPhoto: PhotoOverview? = null
+    private var closeUp: Pair<PhotoOverview, PhotoPart>? = null
+    @Volatile private var partId = 0
     private var temporaryFile: File? = null
     private var reader: PhotoPixels? = null
     @Volatile private var selectionId = 0
@@ -58,6 +61,9 @@ class PhotoReviewActivity : ComponentActivity() {
             insets
         }
         overview.onPhotoPoint = ::showDetail
+        overview.onPart = ::sharpen
+        sizeButton = findViewById(R.id.review_size)
+        sizeButton.setOnClickListener { if (overview.enlarged() > 1) overview.showAll() else overview.showClose() }
         intent.getStringExtra(NOTE)?.let { instruction.text = "$it\n${getString(R.string.review_instruction)}" }
 
         val uri = intent.data
@@ -86,6 +92,8 @@ class PhotoReviewActivity : ComponentActivity() {
                         if (isFinishing || isDestroyed) return@runOnUiThread
                         reader = source
                         renderedPhoto = rendered
+                        overview.closePart = source.closePart
+                        sizeButton.visibility = if (source.closePart != null) View.VISIBLE else View.GONE
                         // A wide photo fills the screen only when the screen turns with the phone, even if auto-rotate is off.
                         if (rendered.original.width > rendered.original.height) {
                             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
@@ -104,8 +112,30 @@ class PhotoReviewActivity : ComponentActivity() {
     private fun showOverview() {
         val photo = renderedPhoto ?: return
         overview.setImageBitmap(if (clarityEnabled) photo.clear else photo.original)
+        val close = closeUp
+        if (close == null) overview.setSharp(null)
+        else overview.setSharp(if (clarityEnabled) close.first.clear else close.first.original, close.second)
         clarityButton.setText(if (clarityEnabled) R.string.review_clarity_on else R.string.review_clarity_off)
         clarityButton.visibility = View.VISIBLE
+    }
+
+    /** The overview has only as many pixels as the screen, so an enlarged [part] is read from the file again. */
+    private fun sharpen(part: PhotoPart?) {
+        sizeButton.setText(if (part == null) R.string.size_life else R.string.review_whole)
+        val source = reader ?: return
+        if (part == closeUp?.second) return
+        val id = ++partId
+        val size = PixelSize(overview.width, overview.height)
+        decoder.execute {
+            if (id != partId) return@execute
+            val rendered = runCatching { part?.let { source.overview(size, it) } }
+                .onFailure { Log.w("AcuityCamera", "Could not enlarge photo", it) }.getOrNull()
+            runOnUiThread {
+                if (id != partId || isFinishing || isDestroyed) return@runOnUiThread
+                closeUp = if (rendered != null && part != null) rendered to part else null
+                showOverview()
+            }
+        }
     }
 
     private fun showDetail(point: PhotoPoint) {

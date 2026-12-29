@@ -13,6 +13,7 @@
     <string name="camera_check">Camera check</string>
     <string name="live_detail_time">Live detail: %1$.1f ms a frame</string>
     <string name="live_detail_off">Live detail: off</string>
+    <string name="live_pace">Skipped: %1$d of %2$d frames, %3$d after a slow one</string>
     <string name="camera_tap_to_focus">Tap to focus</string>
     <string name="camera_focus_unavailable">Tap to focus is unavailable on this camera</string>
     <string name="photo_take">Take photo</string>
@@ -64,7 +65,8 @@
     <string name="depth_camera_failed">Couldn’t start the depth camera</string>
     <string name="review_open">Open last photo or video</string>
     <string name="review_overview">Photo overview</string>
-    <string name="review_instruction">Tap an area to inspect its detail</string>
+    <string name="review_instruction">Pinch or double-tap to zoom, tap to inspect detail</string>
+    <string name="review_whole">Whole scene</string>
     <string name="review_detail">Original detail</string>
     <string name="review_close_detail">Close detail</string>
     <string name="detail_load_failed">Couldn’t open photo detail</string>

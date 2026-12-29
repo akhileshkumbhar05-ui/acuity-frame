@@ -3,6 +3,30 @@ package com.acuityframe.app.detail
 internal data class PhotoPoint(val x: Float, val y: Float)
 internal data class PixelCrop(val left: Int, val top: Int, val right: Int, val bottom: Int)
 
+/** A part of a photo. Each side is a share of the photo's width or height. */
+internal data class PhotoPart(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+    /** Kept in the photo's file, so that the part can be found again. */
+    fun note() = "$NOTE$left,$top,$right,$bottom"
+
+    /** Follows both corners through [move]. */
+    fun moved(move: (PhotoPoint) -> PhotoPoint): PhotoPart {
+        val a = move(PhotoPoint(left, top))
+        val b = move(PhotoPoint(right, bottom))
+        return PhotoPart(minOf(a.x, b.x), minOf(a.y, b.y), maxOf(a.x, b.x), maxOf(a.y, b.y))
+    }
+
+    companion object {
+        private const val NOTE = "AcuityFrame detail "
+
+        /** Any other app may have written [note]. */
+        fun read(note: String?): PhotoPart? {
+            val sides = note?.trim()?.takeIf { it.startsWith(NOTE) }?.removePrefix(NOTE)?.split(",")?.mapNotNull(String::toFloatOrNull)
+            if (sides?.size != 4 || sides.any { it !in 0f..1f } || sides[2] - sides[0] < 0.05f || sides[3] - sides[1] < 0.05f) return null
+            return PhotoPart(sides[0], sides[1], sides[2], sides[3])
+        }
+    }
+}
+
 internal enum class PhotoOrientation(val exif: Int, val rotation: Float, val mirrored: Boolean = false) {
     NORMAL(1, 0f),
     FLIP_HORIZONTAL(2, 0f, true),

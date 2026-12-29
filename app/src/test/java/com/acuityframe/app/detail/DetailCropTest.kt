@@ -33,4 +33,16 @@ class DetailCropTest {
         val point = PhotoPoint(0.25f, 0.125f)
         for (turn in PhotoOrientation.entries) assertEquals(turn.name, point, turn.inverse.rawPoint(turn.rawPoint(point)))
     }
+
+    @Test
+    fun theDetailedPartIsFoundAgain() {
+        val part = PhotoPart(0.2f, 0.3f, 0.5f, 0.9f)
+        assertEquals(part, PhotoPart.read(part.note()))
+        for (note in listOf(null, "", "hello", "AcuityFrame detail 1,2", "AcuityFrame detail 0,0,NaN,1", "AcuityFrame detail 0.5,0,0.2,1")) {
+            assertEquals(null, PhotoPart.read(note))
+        }
+        // The sensor lies on its side, so its left edge is the top of an upright photo.
+        val shown = part.moved(PhotoOrientation.ROTATE_90.inverse::rawPoint)
+        assertEquals(listOf(0.1f, 0.2f, 0.7f, 0.5f), listOf(shown.left, shown.top, shown.right, shown.bottom).map { Math.round(it * 10) / 10f })
+    }
 }

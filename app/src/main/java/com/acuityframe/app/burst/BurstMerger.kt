@@ -5,10 +5,10 @@ import java.util.stream.IntStream
 import kotlin.math.exp
 import kotlin.math.floor
 
-/** The middle [share] of [size] sensor pixels, starting on an even one so the color filter lines up. */
-internal fun middle(size: Int, share: Float): IntRange {
+/** A [share] of [size] sensor pixels around [center], starting on an even one so the color filter lines up. */
+internal fun middle(size: Int, share: Float, center: Float = 0.5f): IntRange {
     val length = (size * share).toInt() / 4 * 4
-    val start = (size - length) / 4 * 2
+    val start = ((size * center).toInt() - length / 2).coerceIn(0, size - length) / 2 * 2
     return start until start + length
 }
 

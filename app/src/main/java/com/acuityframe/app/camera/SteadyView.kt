@@ -11,6 +11,7 @@ import android.opengl.GLES11Ext.GL_TEXTURE_EXTERNAL_OES
 import android.opengl.GLES20.*
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Process
 import android.util.Log
 import android.view.Surface
 import androidx.camera.core.CameraEffect
@@ -51,10 +52,14 @@ internal class SteadyView(
     @Volatile var detailMillis: Float? = null
         private set
 
+    /** How evenly the frames of this viewfinder or recording have come. */
+    @Volatile var pace = Pace()
+        private set
+
     /** The current correction as a share of the picture. The vertical one points up, as in OpenGL. */
     @Volatile private var shift = 0f to 0f
 
-    private val thread = HandlerThread("steady-view").apply { start() }
+    private val thread = HandlerThread("steady-view", Process.THREAD_PRIORITY_URGENT_DISPLAY).apply { start() }
     private val handler = Handler(thread.looper)
     val executor = Executor { handler.post(it) }
 
@@ -67,6 +72,7 @@ internal class SteadyView(
     private var small = 0
     private var smallTexture = 0
     private var frameBuffer = 0
+    private var smallPixels = ByteBuffer.allocateDirect(0)
     private var detail: Detail? = null
     private var input: SurfaceTexture? = null
     private val outputs = LinkedHashMap<SurfaceOutput, EGLSurface>()
@@ -200,7 +206,16 @@ internal class SteadyView(
         val surface = Surface(frames)
         input = frames
         slip.forget()
-        frames.setOnFrameAvailableListener({ guard { if (input === frames) draw(frames, texture) } }, handler)
+        val current = Pace().also { pace = it }
+        frames.setOnFrameAvailableListener({
+            guard {
+                if (input === frames) {
+                    val started = System.nanoTime()
+                    draw(frames, texture)
+                    current.add(frames.timestamp, System.nanoTime() - started)
+                }
+            }
+        }, handler)
         request.provideSurface(surface, executor) {
             if (input === frames) input = null
             surface.release()
@@ -328,7 +343,9 @@ internal class SteadyView(
         whole(small)
         glUniform2f(glGetUniformLocation(small, "pixel"), 1f / columns, 1f / rows)
         fill(small)
-        val bytes = ByteBuffer.allocateDirect(columns * rows * 4)
+        // A new buffer for every frame would keep the garbage collector busy.
+        if (smallPixels.capacity() != columns * rows * 4) smallPixels = ByteBuffer.allocateDirect(columns * rows * 4)
+        val bytes = smallPixels
         glReadPixels(0, 0, columns, rows, GL_RGBA, GL_UNSIGNED_BYTE, bytes)
         glBindFramebuffer(GL_FRAMEBUFFER, 0)
         check(glGetError() == GL_NO_ERROR) { "Could not read the small picture" }

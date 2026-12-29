@@ -8,6 +8,7 @@ import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.random.Random
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -141,5 +142,17 @@ class SteadierTest {
         const val EPISODES = 400
         const val KEEP = 10
         val CENTER = PhotoPoint(0.5f, 0.5f)
+    }
+
+    @Test
+    fun countsFramesThatWentMissing() {
+        val pace = Pace()
+        var time = 0L
+        for (i in 0 until 90) {
+            // One frame is missing after the 30th, and two after the 60th, which was slow to draw.
+            time += if (i == 31) 66 else if (i == 61) 99 else 33
+            pace.add(time, if (i == 60) 40 else 10)
+        }
+        assertEquals(listOf(90, 2, 1), listOf(pace.frames, pace.skipped, pace.afterSlow))
     }
 }
