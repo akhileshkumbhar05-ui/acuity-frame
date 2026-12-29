@@ -2,6 +2,16 @@
 
 Acuity Frame is an Android camera project inspired by how the eyes and brain work together to perceive a scene. The aim is for photos and videos to look the way the scene looked to you: things appear at the size your eyes saw them, with as much fine detail as the phone can capture. The app zooms the viewfinder to life size, merges bursts of RAW frames into more detailed photos that keep the whole scene, steadies video with a policy trained by [reinforcement learning](#reinforcement-learning), and uses scene depth to focus on what you tap. All of this runs on the phone, without sending pictures anywhere.
 
+## Download the app
+
+**[Download Acuity Frame for Android](https://github.com/akhileshkumbhar05-ui/acuity-frame/raw/android-updates/acuity-frame.apk)** (APK, about 91 MB). The link always gives the newest build. It needs Android 8.0 or newer.
+
+1. Open the link on the phone and wait for the download to finish.
+2. Open the downloaded file. If Android asks, allow your browser to install apps, then go back and tap **Install**.
+3. Open the app and allow camera access.
+
+Later versions install from inside the app with **⋮ → Check for updates**. Merged photos need Android 10 or newer and a camera that offers RAW bursts, which **Camera check** shows.
+
 ## Develop locally
 
 Use Android Studio or a terminal with JDK 17 or 21 and the Android SDK. Install Android SDK Platform 35, Build Tools 35.0.0, and Platform-Tools using Android Studio's SDK Manager. Android Studio writes the SDK location to `local.properties` when you open the project. For terminal builds, set `ANDROID_HOME` to your SDK directory or put `sdk.dir=/path/to/android-sdk` in `local.properties`.
