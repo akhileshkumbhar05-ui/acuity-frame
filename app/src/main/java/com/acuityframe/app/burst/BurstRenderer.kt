@@ -95,13 +95,15 @@ private fun matchLocally(bitmap: Bitmap, phone: Bitmap) {
     fun small(pixels: IntArray) = shrink(halfWidth, halfHeight, halfWidth / 4, halfHeight / 4) { top, count ->
         pixels.copyOfRange(top * halfWidth, (top + count) * halfWidth)
     }
-    val local = LocalColor(small(seen), small(wanted), halfWidth / 4, halfHeight / 4)
-    local.apply(seen, 0, halfWidth, halfHeight)
+    // The first pass separates faint shapes from dark surroundings, so that the second can treat them differently.
+    val local = List(2) {
+        LocalColor(small(seen), small(wanted), halfWidth / 4, halfHeight / 4).also { it.apply(seen, 0, halfWidth, halfHeight) }
+    }
     val contrast = LocalContrast(seen, wanted, halfWidth, halfHeight)
     IntStream.range(0, (height + STRIP - 1) / STRIP).parallel().forEach { strip ->
         val top = strip * STRIP
         val pixels = rows(top, minOf(STRIP, height - top))
-        local.apply(pixels, top, width, height)
+        local.forEach { it.apply(pixels, top, width, height) }
         contrast.apply(pixels, top, width, height)
         synchronized(bitmap) { bitmap.setPixels(pixels, 0, width, 0, top, width, pixels.size / width) }
     }
