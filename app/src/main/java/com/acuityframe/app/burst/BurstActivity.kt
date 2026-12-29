@@ -46,6 +46,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.Lifecycle
 import com.acuityframe.app.R
+import com.acuityframe.app.camera.Tilt
 import com.acuityframe.app.camera.focusedMm
 import com.acuityframe.app.camera.isNewSize
 import com.acuityframe.app.camera.lifeSizeZoom
@@ -66,8 +67,8 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
         fun close() = image?.close()
     }
 
-    /** A picture of the middle [across] and [down] share of the [sensor]. */
-    private class Shot(sensor: Size, val across: Float, val down: Float) {
+    /** A picture of the middle [across] and [down] share of the [sensor], to be shown turned by [orientation]. */
+    private class Shot(sensor: Size, val across: Float, val down: Float, val orientation: PhotoOrientation) {
         val columns = middle(sensor.width, across)
         val rows = middle(sensor.height, down)
         private val pixels = columns.count() * rows.count()
@@ -115,6 +116,7 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_burst)
+        lifecycle.addObserver(Tilt(this))
         status = findViewById(R.id.burst_status)
         shutter = findViewById(R.id.burst_shutter)
         shutter.isEnabled = false
@@ -397,7 +399,7 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
         applySize()
         val raw = checkNotNull(rawReader)
         // The sensor lies on its side, so its rows run across the screen.
-        val current = Shot(Size(raw.width, raw.height), 1 / zoom, shownWidth() / zoom)
+        val current = Shot(Size(raw.width, raw.height), 1 / zoom, shownWidth() / zoom, orientation(Tilt.turn))
         shot = current
         fun still(target: Surface, change: CaptureRequest.Builder.() -> Unit) =
             checkNotNull(device).createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
@@ -411,7 +413,7 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
             }.build()
         // First, while the camera still has its own exposure.
         val phone = still(checkNotNull(jpegReader).surface) {
-            set(CaptureRequest.JPEG_ORIENTATION, camera[C.SENSOR_ORIENTATION])
+            set(CaptureRequest.JPEG_ORIENTATION, current.orientation.rotation.toInt())
             set(CaptureRequest.JPEG_QUALITY, 97)
         }
         val frames = List(current.frames) { still(raw.surface) { darken() } }
@@ -524,8 +526,9 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
         }?.let { small ->
             // Some phones turn the pixels upright instead of tagging the file, but RAW is never turned.
-            if (small.width >= small.height) small else {
-                val turn = Matrix().apply { setRotate(-orientation().rotation) }
+            val turned = shot.orientation.rotation - ExifInterface(shot.jpeg!!.inputStream()).rotationDegrees
+            if (turned == 0f) small else {
+                val turn = Matrix().apply { setRotate(-turned) }
                 Bitmap.createBitmap(small, 0, 0, small.width, small.height, turn, false)
             }
         }?.let { whole ->
@@ -542,7 +545,7 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
                 }
                 checkNotNull(contentResolver.openFileDescriptor(uri, "rw")).use {
                     ExifInterface(it.fileDescriptor).apply {
-                        setAttribute(ExifInterface.TAG_ORIENTATION, orientation().exif.toString())
+                        setAttribute(ExifInterface.TAG_ORIENTATION, shot.orientation.exif.toString())
                         saveAttributes()
                     }
                 }
@@ -586,9 +589,9 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
         )
     }
 
-    // shortcut: photos are saved upright for portrait only, read the tilt sensor once landscape matters.
-    private fun orientation(): PhotoOrientation = PhotoOrientation.entries.first {
-        !it.mirrored && it.rotation.toInt() == camera[C.SENSOR_ORIENTATION]
+    /** How the sensor's picture has to be turned while the phone is turned by [turn] degrees. */
+    private fun orientation(turn: Int = 0): PhotoOrientation = PhotoOrientation.entries.first {
+        !it.mirrored && it.rotation.toInt() == (checkNotNull(camera[C.SENSOR_ORIENTATION]) + turn) % 360
     }
 
     private fun closeCamera() {

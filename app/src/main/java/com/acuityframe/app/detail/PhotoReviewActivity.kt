@@ -2,6 +2,7 @@ package com.acuityframe.app.detail
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
 import android.util.Log
@@ -85,6 +86,10 @@ class PhotoReviewActivity : ComponentActivity() {
                         if (isFinishing || isDestroyed) return@runOnUiThread
                         reader = source
                         renderedPhoto = rendered
+                        // A wide photo fills the screen only when the screen turns with the phone, even if auto-rotate is off.
+                        if (rendered.original.width > rendered.original.height) {
+                            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
+                        }
                         showOverview()
                         if (initial != null) showDetail(initial)
                     }

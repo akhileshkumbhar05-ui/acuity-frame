@@ -74,6 +74,7 @@ import com.acuityframe.app.camera.LiveDepthEstimator
 import com.acuityframe.app.camera.FullSensorActivity
 import com.acuityframe.app.camera.SteadyEffect
 import com.acuityframe.app.camera.SteadyView
+import com.acuityframe.app.camera.Tilt
 import com.acuityframe.app.camera.cameraReport
 import com.acuityframe.app.camera.focusedMm
 import com.acuityframe.app.camera.isNewSize
@@ -164,6 +165,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         updates = UpdateController(this)
+        lifecycle.addObserver(Tilt(this))
         liveDepth = LiveDepthEstimator(this)
         setContentView(R.layout.activity_main)
         previewView = findViewById(R.id.camera_preview)
@@ -789,7 +791,14 @@ class MainActivity : ComponentActivity() {
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
             values,
         ).build()
-        previewView.display?.let { capture.targetRotation = it.rotation }
+        // With auto-rotate off, the screen stays upright while the phone is held sideways.
+        val screen = previewView.display?.rotation ?: Surface.ROTATION_0
+        capture.targetRotation = if (screen != Surface.ROTATION_0) screen else when (Tilt.turn) {
+            90 -> Surface.ROTATION_270
+            180 -> Surface.ROTATION_180
+            270 -> Surface.ROTATION_90
+            else -> Surface.ROTATION_0
+        }
         val saved = object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(result: ImageCapture.OutputFileResults) {
                 if (isDestroyed) return
