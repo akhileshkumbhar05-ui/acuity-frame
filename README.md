@@ -1,6 +1,6 @@
 # Acuity Frame
 
-Acuity Frame is an Android camera project inspired by how the eyes and brain work together to perceive a scene. The app uses live scene depth to inform tap-to-focus and saves photos and videos to the gallery.
+Acuity Frame is an Android camera project inspired by how the eyes and brain work together to perceive a scene. The aim is for photos and videos to look the way the scene looked to you: things appear at the size your eyes saw them, with as much fine detail as the phone can capture. The app zooms the viewfinder to life size, merges bursts of RAW frames into more detailed photos that keep the whole scene, steadies video, and uses scene depth to focus on what you tap. All of this runs on the phone, without sending pictures anywhere.
 
 ## Develop locally
 
@@ -21,6 +21,7 @@ app/
   build.gradle.kts                        Android and Kotlin configuration
   src/main/
     AndroidManifest.xml                   Application and launcher activity
+    assets/                               Detail networks and model licenses
     java/com/acuityframe/app/              Kotlin source
     res/drawable/                         Launcher icon
     res/layout/                           Screen layouts
@@ -28,7 +29,14 @@ app/
 gradle/wrapper/                           Pinned Gradle distribution
 ```
 
-The `camera` package handles the live preview, region analysis, and detail measurements. The `attention` package owns the selection policy and scene memory.
+Under `java/com/acuityframe/app/`:
+
+- `camera`: live preview, life-size zoom, steadying, live detail, region analysis and Camera check
+- `burst`: capturing and merging RAW bursts, and placing the result in the whole scene
+- `detail`: the photo screen with zoom and original detail
+- `attention`: the selection policy and scene memory
+- `depth`: Depth Lab
+- `update`: in-app updates
 
 ## Attention and scene memory
 
@@ -36,8 +44,7 @@ The `camera` package handles the live preview, region analysis, and detail measu
 
 The default policy prioritizes relevance multiplied by uncertainty. It is a deterministic baseline for experiments with alternative policies. The loop tracks a detail score while the analyzer reads the selected region from the same camera frame. The score uses local brightness and color contrasts and can be affected by noise or texture. Inspection decisions are available in the debug log.
 
-Run the attention tests with `./gradlew :app:testDebugUnitTest`.
-
+Run the app's unit tests, including those for attention, with `./gradlew :app:testDebugUnitTest`.
 
 ## Try the live preview
 
@@ -53,7 +60,7 @@ The app first requests a higher-detail preview and high-resolution JPEG. In vide
 
 ### See things at life size
 
-**Life size** is on by default. The camera zooms so that things on the screen look as large as they do past its edge, like looking through a window. The preview, photos, videos and bursts all use this framing. Turn the switch off to see the whole scene. The app remembers the choice.
+**Life size** is on by default. The camera zooms so that things on the screen look as large as they do past its edge, like looking through a window. The preview and videos use this framing. So do photos on phones that cannot merge bursts. Merged photos also keep the scene around it. Turn the switch off to see the whole scene in the viewfinder. The app remembers the choice.
 
 The zoom comes from the lens, the physical size of the phone's screen, how far away the camera is focused, and a phone held 35 cm from the eyes. The switch shows the focus distance in use. Phones differ in how accurately they report it, and phones that do not report it are treated as focused at 1.15 m. The zoom does not change during a recording. A phone screen covers only a small part of your view, so less of the scene fits. **Camera check** lists the screen size the phone reports. If that is wrong, life size is wrong by the same ratio.
 
@@ -67,7 +74,9 @@ To check the size, line up an edge that runs behind the phone and continues past
 
 The photo view renders the whole photo near the display’s pixel size and averages source coverage when reducing it. **Clarity on** applies a mild luminance-edge adjustment to the display only. Toggle **Clarity off** to compare the same photo at the same framing and scale. The saved JPEG is unchanged. Text that occupies only a few displayed pixels can remain too small to resolve.
 
-After a shot, tap its thumbnail, then tap an area in the photo. The view keeps the original composition and shows the selected patch in an **Original detail** panel, decoded directly from the JPEG. Close the panel to reveal the full photo again. If nothing was taken in the current session, the picture button beside the shutter opens the Android picker for an existing JPEG.
+Merged photos open by themselves after the shot. For others, tap the thumbnail beside the shutter. Pinch or double-tap to zoom, and drag to move around. The enlarged part is read again from the file so it stays sharp. On a merged photo that keeps the whole scene, **Life size** goes to the detailed part and **Whole scene** goes back.
+
+Tap an area in the photo to inspect it. The view keeps the current framing and shows the selected patch in an **Original detail** panel, decoded directly from the JPEG. Close the panel to reveal the full photo again. If nothing was taken in the current session, the picture button beside the shutter opens the Android picker for an existing JPEG.
 
 While camera preview is active, press and hold on an area. Acuity Frame focuses there and takes a temporary still for the same detail view. The temporary frame is kept out of the gallery and removed when you leave the review.
 
