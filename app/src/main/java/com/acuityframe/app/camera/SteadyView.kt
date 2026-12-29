@@ -17,22 +17,26 @@ import androidx.camera.core.SurfaceOutput
 import androidx.camera.core.SurfaceProcessor
 import androidx.camera.core.SurfaceRequest
 import com.acuityframe.app.burst.Plane
+import com.acuityframe.app.detail.PhotoOrientation
 import com.acuityframe.app.detail.PhotoPoint
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.Executor
 
-/** Lets CameraX draw the viewfinder through [view]. */
-internal class SteadyEffect(view: SteadyView, onError: (Throwable) -> Unit) :
-    CameraEffect(PREVIEW, view.executor, view, { onError(it) })
+/** Lets CameraX draw the viewfinder, and with [video] also the recording, through [view]. */
+internal class SteadyEffect(view: SteadyView, video: Boolean, onError: (Throwable) -> Unit) :
+    CameraEffect(if (video) PREVIEW or VIDEO_CAPTURE else PREVIEW, view.executor, view, { onError(it) })
 
 /**
- * Enlarges the viewfinder by [crop] and uses the border this hides to cancel hand shake.
+ * Enlarges the camera's picture by [crop] and uses the border this hides to cancel hand shake.
  * [onError] is called on a background thread when this phone cannot draw it.
  */
 internal class SteadyView(private val onError: (Throwable) -> Unit) : SurfaceProcessor {
     /** How much the picture is enlarged. Without a border there is nothing to steady with. */
     @Volatile var crop = 1f
+
+    /** How the picture has to be turned to look like the screen. CameraX does this later when it also records. */
+    @Volatile var orientation = PhotoOrientation.NORMAL
 
     /** What to hold still, as a share of the screen. */
     @Volatile var anchor = PhotoPoint(0.5f, 0.5f)
@@ -63,8 +67,11 @@ internal class SteadyView(private val onError: (Throwable) -> Unit) : SurfacePro
     private val fromCamera = FloatArray(16)
     private val toOutput = FloatArray(16)
 
-    /** Where a point on the screen is in the camera's picture, both as shares of their size. */
-    fun inPicture(point: PhotoPoint): PhotoPoint {
+    /** Where a point on the screen would be if the picture were neither enlarged nor moved. */
+    fun inPicture(point: PhotoPoint) = orientation.inverse.rawPoint(source(orientation.rawPoint(point)))
+
+    /** Which point of the camera's picture is drawn at [point], both as shares of its size. */
+    private fun source(point: PhotoPoint): PhotoPoint {
         val (x, y) = shift
         return PhotoPoint(
             (0.5f + (point.x - 0.5f) / crop + x).coerceIn(0f, 1f),
@@ -166,7 +173,7 @@ internal class SteadyView(private val onError: (Throwable) -> Unit) : SurfacePro
         val scale = SMALL.toFloat() / minOf(width, height)
         val columns = (width * scale).toInt()
         val rows = (height * scale).toInt()
-        val point = inPicture(anchor)
+        val point = source(orientation.rawPoint(anchor))
         val (x, y) = slip.measure(shrink(columns, rows), PhotoPoint(point.x, 1 - point.y))
         steadier.move(x / border, y / border, seconds)
         shift = steadier.x * border to steadier.y * border

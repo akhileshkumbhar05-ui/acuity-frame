@@ -15,6 +15,13 @@ internal enum class PhotoOrientation(val exif: Int, val rotation: Float, val mir
 
     val swapsAxes get() = rotation == 90f || rotation == 270f
 
+    /** Its [rawPoint] leads back from the raw picture. Mirrored turns undo themselves. */
+    val inverse get() = when (this) {
+        ROTATE_90 -> ROTATE_270
+        ROTATE_270 -> ROTATE_90
+        else -> this
+    }
+
     fun rawPoint(point: PhotoPoint): PhotoPoint {
         val x = if (mirrored) 1f - point.x else point.x
         return when (rotation) {

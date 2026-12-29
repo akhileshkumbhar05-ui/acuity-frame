@@ -73,6 +73,7 @@ import com.acuityframe.app.camera.isNewSize
 import com.acuityframe.app.camera.lifeSizeZoom
 import com.acuityframe.app.camera.showReport
 import com.acuityframe.app.depth.DepthLabActivity
+import com.acuityframe.app.detail.PhotoOrientation
 import com.acuityframe.app.detail.PhotoPoint
 import com.acuityframe.app.detail.PhotoReviewActivity
 import com.acuityframe.app.update.UpdateController
@@ -115,7 +116,7 @@ class MainActivity : ComponentActivity() {
     private var lastPhoto: Uri? = null
     private var frontCamera = false
 
-    /** Holds the photo viewfinder still, or null while the plain one is used. */
+    /** Holds the viewfinder and recordings still, or null while the plain one is used. */
     private var steadyView: SteadyView? = null
     private var canSteady = true
     private var startingCamera = false
@@ -160,7 +161,7 @@ class MainActivity : ComponentActivity() {
         }
         focusOverlay.onInspect = { point -> capturePreviewDetail(focusOverlay.inPicture(point)) }
         focusOverlay.inPicture = { point ->
-            steadyView?.takeIf { !videoMode }?.let {
+            steadyView?.let {
                 it.anchor = point
                 it.inPicture(point)
             } ?: point
@@ -270,11 +271,12 @@ class MainActivity : ComponentActivity() {
         }
         val size = (wanted ?: 1f).coerceIn(limits.minZoomRatio, limits.maxZoomRatio)
         // Part of the zoom is left to the viewfinder, which needs the border it hides to hold the picture still.
-        val steady = steadyView?.takeIf { !videoMode }
-        steady?.crop = size.coerceIn(1f, STEADY_CROP)
-        val zoom = size / (steady?.crop ?: 1f)
+        val crop = if (steadyView == null) 1f else size.coerceIn(1f, STEADY_CROP)
+        val zoom = size / crop
         // Changing size in the middle of a recording would look like a jump.
-        if (recording == null && isNewSize(zoom, limits.zoomRatio)) camera.cameraControl.setZoomRatio(zoom)
+        if (recording != null) return
+        steadyView?.crop = crop
+        if (isNewSize(zoom, limits.zoomRatio)) camera.cameraControl.setZoomRatio(zoom)
     }
 
     private fun lifeSizeZoom(): Float? {
@@ -354,7 +356,7 @@ class MainActivity : ComponentActivity() {
                         bindCamera(future.get())
                     } catch (error: RuntimeException) {
                         // Some phones may only refuse the steady viewfinder.
-                        if (videoMode || !canSteady) throw error
+                        if (!canSteady) throw error
                         stopSteadying(error)
                         bindCamera(future.get())
                     }
@@ -400,12 +402,16 @@ class MainActivity : ComponentActivity() {
             .build()
             .also { it.surfaceProvider = previewView.surfaceProvider }
 
+        var steady = canSteady
+
         fun tryUseCases(preview: Preview, capture: UseCase?, analyzeDepth: Boolean): Camera? {
             val group = UseCaseGroup.Builder().setViewPort(viewport).addUseCase(preview)
-            // shortcut: recordings keep only the phone's own stabilization, add them once this has proved itself on phones.
-            if (!videoMode && canSteady) {
+            if (steady) {
                 val view = steadyView ?: SteadyView(::stopSteadying).also { steadyView = it }
-                group.addEffect(SteadyEffect(view, ::stopSteadying))
+                group.addEffect(SteadyEffect(view, capture is VideoCapture<*>, ::stopSteadying))
+            } else {
+                steadyView?.release()
+                steadyView = null
             }
             if (analyzeDepth) group.addUseCase(imageAnalysis)
             if (capture != null) group.addUseCase(capture)
@@ -466,7 +472,11 @@ class MainActivity : ComponentActivity() {
         }
 
         val requested = if (videoMode) {
-            tryVideo()
+            tryVideo() ?: run {
+                // A plain recording is better than none.
+                steady = false
+                tryVideo()
+            }
         } else {
             tryPhoto(highDetailPreview = true, highDetailStill = true)
                 ?: tryPhoto(highDetailPreview = false, highDetailStill = true)
@@ -485,6 +495,11 @@ class MainActivity : ComponentActivity() {
         this.camera = camera
         lens = getSystemService(CameraManager::class.java)
             .getCameraCharacteristics(Camera2CameraInfo.from(camera.cameraInfo).cameraId)
+        // While recording, CameraX hands over the picture as the sensor sees it.
+        val turn = if (videoCapture == null) 0 else camera.cameraInfo.getSensorRotationDegrees(viewport.rotation)
+        steadyView?.orientation = PhotoOrientation.entries.first {
+            it.rotation == turn.toFloat() && it.mirrored == (videoCapture != null && frontCamera)
+        }
         applySize()
         cameraProvider = provider
         val binding = Any()
@@ -516,7 +531,7 @@ class MainActivity : ComponentActivity() {
         canSteady = false
         val failed = steadyView
         steadyView = null
-        if (!isDestroyed && previewUseCase != null && !videoMode) {
+        if (!isDestroyed && previewUseCase != null) {
             releaseCamera()
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) startCamera()
         }

@@ -27,4 +27,10 @@ class DetailCropTest {
         val crop = detailCrop(120, 150, PhotoOrientation.TRANSPOSE, PhotoPoint(0.75f, 0.25f))
         assertEquals(PixelCrop(0, 0, 120, 150), crop)
     }
+
+    @Test
+    fun everyTurnCanBeUndone() {
+        val point = PhotoPoint(0.25f, 0.125f)
+        for (turn in PhotoOrientation.entries) assertEquals(turn.name, point, turn.inverse.rawPoint(turn.rawPoint(point)))
+    }
 }
