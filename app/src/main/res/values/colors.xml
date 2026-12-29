@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="accent">#81C5FF</color>
+    <color name="on_accent">#0B1A2B</color>
+    <color name="record">#FF4438</color>
+    <color name="icon_background">#172B45</color>
+    <!-- Behind text and icons that lie on the camera's picture. -->
+    <color name="scrim">#A6101418</color>
+    <color name="panel">#F21A1F26</color>
+</resources>

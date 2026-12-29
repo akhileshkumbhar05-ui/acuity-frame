@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The inset keeps the touch area 48dp high while the pill looks smaller. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:insetTop="7dp"
+    android:insetBottom="7dp">
+    <selector>
+        <item android:state_checked="true">
+            <shape>
+                <corners android:radius="24dp" />
+                <solid android:color="@color/accent" />
+            </shape>
+        </item>
+        <item android:drawable="@android:color/transparent" />
+    </selector>
+</inset>

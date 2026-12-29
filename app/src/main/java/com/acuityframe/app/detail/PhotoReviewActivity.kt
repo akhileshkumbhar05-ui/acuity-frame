@@ -44,8 +44,8 @@ class PhotoReviewActivity : ComponentActivity() {
             clarityEnabled = !clarityEnabled
             showOverview()
         }
-        findViewById<Button>(R.id.review_back).setOnClickListener { finish() }
-        findViewById<Button>(R.id.review_close_detail).setOnClickListener {
+        findViewById<View>(R.id.review_back).setOnClickListener { finish() }
+        findViewById<View>(R.id.review_close_detail).setOnClickListener {
             selectionId++
             selected = null
             panel.visibility = View.GONE

@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Selected while recording, activated in video mode. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_activated="true" android:state_enabled="false">
+        <shape android:shape="oval">
+            <size android:width="62dp" android:height="62dp" />
+            <solid android:color="#66FF4438" />
+        </shape>
+    </item>
+    <item android:state_enabled="false">
+        <shape android:shape="oval">
+            <size android:width="62dp" android:height="62dp" />
+            <solid android:color="#4DFFFFFF" />
+        </shape>
+    </item>
+    <item android:state_selected="true">
+        <shape>
+            <size android:width="30dp" android:height="30dp" />
+            <corners android:radius="7dp" />
+            <solid android:color="@color/record" />
+        </shape>
+    </item>
+    <item android:state_activated="true" android:state_pressed="true">
+        <shape android:shape="oval">
+            <size android:width="54dp" android:height="54dp" />
+            <solid android:color="@color/record" />
+        </shape>
+    </item>
+    <item android:state_activated="true">
+        <shape android:shape="oval">
+            <size android:width="62dp" android:height="62dp" />
+            <solid android:color="@color/record" />
+        </shape>
+    </item>
+    <item android:state_pressed="true">
+        <shape android:shape="oval">
+            <size android:width="54dp" android:height="54dp" />
+            <solid android:color="#FFFFFF" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="oval">
+            <size android:width="62dp" android:height="62dp" />
+            <solid android:color="#FFFFFF" />
+        </shape>
+    </item>
+</selector>

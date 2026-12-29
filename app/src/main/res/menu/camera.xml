@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@+id/open_burst" android:title="@string/burst_open" />
+    <item android:id="@+id/check_updates" android:title="@string/update_check" />
+    <item android:title="@string/menu_tools">
+        <menu>
+            <item android:id="@+id/camera_check" android:title="@string/camera_check" />
+            <item android:id="@+id/open_depth_lab" android:title="@string/depth_open" />
+            <item android:id="@+id/camera_policy" android:title="@string/policy_baseline" />
+        </menu>
+    </item>
+</menu>

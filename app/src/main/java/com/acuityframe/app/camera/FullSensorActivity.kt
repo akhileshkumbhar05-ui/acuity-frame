@@ -32,7 +32,6 @@ import android.util.Size
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
-import android.widget.Button
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.annotation.RequiresApi
@@ -62,7 +61,7 @@ class FullSensorActivity : ComponentActivity(), SurfaceHolder.Callback {
     private lateinit var manager: CameraManager
     private lateinit var surface: SurfaceView
     private lateinit var status: TextView
-    private lateinit var start: Button
+    private lateinit var start: View
     private lateinit var cameraId: String
     private lateinit var camera: C
     private lateinit var previewSize: Size
@@ -78,11 +77,12 @@ class FullSensorActivity : ComponentActivity(), SurfaceHolder.Callback {
         setContentView(R.layout.activity_burst)
         status = findViewById(R.id.burst_status)
         start = findViewById(R.id.burst_shutter)
+        start.isEnabled = false
         surface = findViewById(R.id.burst_preview)
-        start.setText(R.string.full_sensor_start)
+        start.contentDescription = getString(R.string.full_sensor_test)
         surface.contentDescription = getString(R.string.full_sensor_test)
         surface.keepScreenOn = true
-        findViewById<Button>(R.id.burst_back).setOnClickListener { finish() }
+        findViewById<View>(R.id.burst_back).setOnClickListener { finish() }
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.burst_root)) { view, insets ->
             val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             view.setPadding(safe.left, safe.top, safe.right, safe.bottom)

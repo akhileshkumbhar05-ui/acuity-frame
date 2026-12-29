@@ -47,7 +47,7 @@ The main viewfinder runs [MiDaS v2.1 small](https://github.com/isl-org/MiDaS/rel
 
 Use `adb logcat -s AcuityAttention:D` to watch selections, accepted results, and discarded results. Change a selected region between analyzed frames to test whether its in-flight result gets discarded. Camera motion and uneven lighting changes can also trigger revisions. For a color test, try two differently colored objects of similar brightness and inspect the logged relevance and detail. The analyzer processes at most eight frames per second and checks each result against the next analyzed frame. The log reports pixel-inspection time and decision-to-feedback delay. The latter includes the deliberate wait and does not measure camera-to-display latency. Analysis runs locally without saving preview frames.
 
-Tap **Take photo** to save a JPEG with the preview's framing. With **Life size** on, an upright phone that supports [merged bursts](#take-a-merged-burst-photo) takes and merges a burst instead. Hold the phone still until the photo opens, because the camera restarts to take it. Tap **Video**, focus in the viewfinder, then tap **Record video** and **Stop video** to save a silent MP4. The shutter waits for any tap-to-focus already underway before capturing. You can tap to refocus while recording. On Android 10 and newer, photos and videos appear in the **Acuity Frame** albums under **Pictures** and **Movies**. Android 8 and 9 require storage permission to save to the gallery.
+Tap the round shutter to save a JPEG with the preview's framing. With **Life size** on, an upright phone that supports [merged bursts](#take-a-merged-burst-photo) takes and merges a burst instead. Hold the phone still until the photo opens, because the camera restarts to take it. Switch to **Video**, focus in the viewfinder, then tap the shutter to start and stop an MP4. The app asks for the microphone the first time. Without it, videos are silent, and the crossed-out microphone at the top asks again. A thumbnail beside the shutter opens the last photo or video. The shutter waits for any tap-to-focus already underway before capturing. You can tap to refocus while recording. On Android 10 and newer, photos and videos appear in the **Acuity Frame** albums under **Pictures** and **Movies**. Android 8 and 9 require storage permission to save to the gallery.
 
 The app first requests a higher-detail preview and high-resolution JPEG. In video mode it tries the highest supported recording quality with live depth, down to HD where available. Some devices can only run capture with standard tap-to-focus. Compare original gallery files from the same position and at the same display size. Focus can preserve the detail the camera captures. Legibility also depends on how many display pixels each letter occupies, motion, and interference when photographing a screen.
 
@@ -63,9 +63,9 @@ To check the size, line up an edge that runs behind the phone and continues past
 
 ### Inspect original photo detail
 
-**Review photo** renders the whole photo near the display’s pixel size and averages source coverage when reducing it. **Clarity on** applies a mild luminance-edge adjustment to the display only. Toggle **Clarity off** to compare the same photo at the same framing and scale. The saved JPEG is unchanged. Text that occupies only a few displayed pixels can remain too small to resolve.
+The photo view renders the whole photo near the display’s pixel size and averages source coverage when reducing it. **Clarity on** applies a mild luminance-edge adjustment to the display only. Toggle **Clarity off** to compare the same photo at the same framing and scale. The saved JPEG is unchanged. Text that occupies only a few displayed pixels can remain too small to resolve.
 
-After a shot, tap **Review photo**, then tap an area in the photo. The view keeps the original composition and shows the selected patch in an **Original detail** panel, decoded directly from the JPEG. Use **Close detail** to reveal the full photo again. If there is no recent photo in the current session, **Review photo** opens the Android picker for an existing JPEG.
+After a shot, tap its thumbnail, then tap an area in the photo. The view keeps the original composition and shows the selected patch in an **Original detail** panel, decoded directly from the JPEG. Close the panel to reveal the full photo again. If nothing was taken in the current session, the picture button beside the shutter opens the Android picker for an existing JPEG.
 
 While camera preview is active, press and hold on an area. Acuity Frame focuses there and takes a temporary still for the same detail view. The temporary frame is kept out of the gallery and removed when you leave the review.
 
@@ -101,14 +101,14 @@ To try the exported policy on a phone:
 
 1. Build and install the debug APK. Enable USB debugging and use `./gradlew :app:installDebug`, or install the debug APK directly on the phone.
 2. Copy `acuity-policy.json` to **Downloads**, for example with `adb push acuity-policy.json /sdcard/Download/`.
-3. Open Acuity Frame, grant camera access, and tap **Policy: Baseline → Import learned policy**. Select the JSON file. The button changes to **Policy: Learned**.
-4. Point the phone at a scene with both quiet and detailed areas, then move something into view. Switch with **Policy: Learned → Use baseline** and compare the logs. Use `adb logcat -s AcuityAttention:D` to see policy switches, selections, and stale results.
+3. Open Acuity Frame, grant camera access, and choose **⋮ → Tools → Attention policy: Baseline → Import learned policy**. Select the JSON file. The menu then shows **Attention policy: Learned**.
+4. Point the phone at a scene with both quiet and detailed areas, then move something into view. Switch with **Attention policy: Learned → Use baseline** and compare the logs. Use `adb logcat -s AcuityAttention:D` to see policy switches, selections, and stale results.
 
 A fresh launch uses the baseline. The live logs are a qualitative check of policy decisions. The fixed look budget applies to the offline comparison. The imported policy changes background inspection. Tap-to-focus and photo capture work the same way with either policy. Existing policy files still load. Retrain a policy to fit the updated brightness and color signals.
 
 ## In-app Android updates
 
-Install a build that includes the updater once. The app checks the repository’s Android update feed when it opens. **Check for updates** runs a check immediately. When a newer build is available, tap **Download update**. The first time, Android may ask you to allow installs from Acuity Frame. Return to the app and confirm the installation in Android's package installer.
+Install a build that includes the updater once. The app checks the repository’s Android update feed when it opens. **⋮ → Check for updates** shows the installed build and runs a check immediately. When a newer build is available, tap **Download update**. The first time, Android may ask you to allow installs from Acuity Frame. Return to the app and confirm the installation in Android's package installer.
 
 The updater reads `acuity-frame-update.json` from the public `android-updates` branch and downloads `acuity-frame.apk` from the corresponding `android-VERSION_CODE` tag. The branch and tag are published together. The app validates the downloaded APK's size, SHA-256, package, version, and signing certificate before handing it to Android.
 
@@ -127,28 +127,28 @@ After setting the secrets, run **Publish Android update** once from the reposito
 
 ## Check what the phone's cameras offer
 
-Tap **Camera check** to list what each lens gives third-party apps: RAW, burst and manual exposure support, the largest output sizes with their maximum frame rates, vendor extensions, and pixels per degree at the image center. Pixels per degree describes sampling only, so lens blur and noise can leave less real detail. Tap **Copy** to share the report. Phone makers can keep some modes for their own camera app, and those do not appear here.
+Choose **⋮ → Tools → Camera check** to list what each lens gives third-party apps: RAW, burst and manual exposure support, the largest output sizes with their maximum frame rates, vendor extensions, and pixels per degree at the image center. Pixels per degree describes sampling only, so lens blur and noise can leave less real detail. Tap **Copy** to share the report. Phone makers can keep some modes for their own camera app, and those do not appear here.
 
 The report also tries camera IDs the phone leaves out of its official list, and shows maker-specific settings whose names suggest a full-resolution sensor mode.
 
 ### Test for hidden full-sensor photos
 
-**50 MP test**, in the Camera check dialog, tries to take full-sensor photos that the phone does not advertise. It needs Android 10 or newer and a back camera with RAW and burst capture. Rest the phone on something steady, facing small print in bright light, then tap **Run test**. It takes a normal photo, then tries full-size JPEG and YUV, each with and without Nothing's own remosaic setting. On other makers' phones the attempts with that setting simply fail.
+**50 MP test**, in the Camera check dialog, tries to take full-sensor photos that the phone does not advertise. It needs Android 10 or newer and a back camera with RAW and burst capture. Rest the phone on something steady, facing small print in bright light, then tap the shutter. It takes a normal photo, then tries full-size JPEG and YUV, each with and without Nothing's own remosaic setting. On other makers' phones the attempts with that setting simply fail.
 
 A large file is not proof of detail, so the test compares each result with an enlarged normal photo. It checks how long the sensor took to read out and how much detail is finer than the normal photo can hold. Tap **Copy** to share the report. The photos are in **Pictures/Acuity Frame** (`_normal.jpg` and `_full_*.jpg`). The detail limits are estimates until they have been checked on real phones.
 
 ## Take a merged burst photo
 
-**Burst photo** appears on Android 10 or newer when the back camera offers RAW and burst capture. Tap to focus, then tap **Take burst** and hold the phone normally for a moment. The app captures eight RAW frames with one exposure, three times darker than the phone would choose so that white things keep their detail, aligns them, and merges them into a full-color photo on the phone. The small shifts from hand shake put real color samples between the reference frame's own, which recovers detail and lowers noise. Areas that moved are taken from the sharpest frame only. The method is a simplified form of [Handheld Multi-Frame Super-Resolution](https://arxiv.org/abs/1905.03277).
+**⋮ → Burst photo** appears on Android 10 or newer when the back camera offers RAW and burst capture. Tap to focus, then tap the shutter and hold the phone normally for a moment. The app captures eight RAW frames with one exposure, three times darker than the phone would choose so that white things keep their detail, aligns them, and merges them into a full-color photo on the phone. The small shifts from hand shake put real color samples between the reference frame's own, which recovers detail and lowers noise. Areas that moved are taken from the sharpest frame only. The method is a simplified form of [Handheld Multi-Frame Super-Resolution](https://arxiv.org/abs/1905.03277).
 
 Each burst saves two files in **Pictures/Acuity Frame**: `_burst.jpg` is the merged result, and `_phone.jpg` is the phone's own photo, taken just before. Compare them at the same zoom. With **Life size** on, only the middle of the sensor is used, so the app takes up to 16 frames, merges them onto a grid twice as fine, and opens the result at life size. `_phone.jpg` then also shows the scene to each side of the screen. With it off, the merged photo keeps the camera's 12.6 MP-class size. Both take their brightness, color and minimum contrast from `_phone.jpg` area by area. Thin, pale print on near-white areas is then strengthened to make up for lens blur, even where `_phone.jpg` lost it. They are oriented for portrait only.
 
 ## Measure live depth and text visibility
 
-**Depth Lab** opens a separate live view with a fixed center reticle. On a phone that supports the ARCore Depth API, it estimates the distance at the reticle in meters. Google Play Services for AR may need installation or an update. Phones without depth support can continue using the main camera.
+**⋮ → Tools → Depth Lab** opens a separate live view with a fixed center reticle. On a phone that supports the ARCore Depth API, it estimates the distance at the reticle in meters. Google Play Services for AR may need installation or an update. Phones without depth support can continue using the main camera.
 
 1. Tape a page with several text sizes to a flat, well-lit wall. Measure distances of 0.5 m, 1 m, and 2 m from that page and mark the positions.
 2. Hold the phone at each mark, aim the reticle at the center of the page, and move it slightly sideways until a distance appears. Compare a few estimates with the measured distance. The estimate can be unavailable on low-texture or poorly lit surfaces.
 3. From the same positions, record the smallest line you can read directly, in the viewfinder, and in the saved photo. For photo comparisons, use the same device, viewing distance, and full-photo display. Record the depth error and the smallest readable line separately.
 
-Depth Lab shows a live distance estimate. It does not change framing or reconstruct lettering. Use **Back to camera** to take a photo.
+Depth Lab shows a live distance estimate. It does not change framing or reconstruct lettering. Go back to take a photo.

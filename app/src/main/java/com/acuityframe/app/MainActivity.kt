@@ -3,8 +3,10 @@ package com.acuityframe.app
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
+import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.hardware.camera2.CameraCaptureSession
@@ -18,14 +20,18 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.Settings
+import android.text.format.DateUtils
 import android.util.Log
 import android.util.Size
 import android.view.Surface
 import android.view.View
 import android.widget.Button
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.PopupMenu
+import android.widget.RadioGroup
 import android.widget.Switch
 import android.widget.TextView
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
@@ -54,6 +60,7 @@ import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import androidx.core.content.pm.PackageInfoCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnLayout
@@ -89,12 +96,15 @@ class MainActivity : ComponentActivity() {
     private lateinit var focusOverlay: FocusOverlay
     private lateinit var status: TextView
     private lateinit var permissionButton: Button
-    private lateinit var shutterButton: Button
-    private lateinit var modeButton: Button
-    private lateinit var policyButton: Button
-    private lateinit var depthButton: Button
-    private lateinit var burstButton: Button
+    private lateinit var shutterButton: ImageButton
+    private lateinit var reviewButton: ImageButton
+    private lateinit var menuButton: View
+    private lateinit var soundButton: View
+    private lateinit var modeChoice: RadioGroup
+    private lateinit var timer: TextView
     private lateinit var sizeSwitch: Switch
+    private var canMergePhotos = false
+    private val hideStatus = Runnable { status.animate().alpha(0f) }
     private lateinit var liveDepth: LiveDepthEstimator
     private val selectedPolicy = AtomicReference<LearnedAttentionPolicy?>()
     private var policyDocument: String? = null
@@ -113,7 +123,9 @@ class MainActivity : ComponentActivity() {
     private var finishingVideo = false
     private var recording: Recording? = null
     private var savingPhoto = false
-    private var lastPhoto: Uri? = null
+
+    /** The last photo or video. */
+    private var lastShot: Uri? = null
     private var frontCamera = false
 
     /** Holds the viewfinder and recordings still, or null while the plain one is used. */
@@ -126,7 +138,14 @@ class MainActivity : ComponentActivity() {
         if (granted) startCamera() else showPermission()
     }
     private val requestStorage = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) useShutter() else showCameraMessage(R.string.photo_storage_needed)
+        if (granted) useShutter() else say(R.string.photo_storage_needed)
+    }
+    private val requestSound = registerForActivityResult(ActivityResultContracts.RequestPermission()) { updateShutter() }
+
+    /** For a tap on the button, where being refused without a question means that only the settings can help. */
+    private val requestSoundAgain = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) openAppSettings()
+        updateShutter()
     }
 
     private val chooseReviewPhoto = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -134,7 +153,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private val openScreen = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        result.data?.data?.let { lastPhoto = it }
+        result.data?.data?.let(::showLastShot)
     }
 
     private val choosePolicyFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -153,11 +172,15 @@ class MainActivity : ComponentActivity() {
         shutterButton = findViewById(R.id.camera_shutter)
         shutterButton.setOnClickListener { useShutter() }
         videoMode = savedInstanceState?.getBoolean("videoMode") ?: false
-        modeButton = findViewById(R.id.camera_mode)
-        modeButton.setOnClickListener {
-            videoMode = !videoMode
-            releaseCamera()
-            startCamera()
+        modeChoice = findViewById(R.id.camera_mode)
+        modeChoice.check(if (videoMode) R.id.mode_video else R.id.mode_photo)
+        modeChoice.setOnCheckedChangeListener { _, id -> chooseMode(video = id == R.id.mode_video) }
+        timer = findViewById(R.id.camera_timer)
+        soundButton = findViewById(R.id.camera_sound)
+        soundButton.setOnClickListener {
+            // Android only says so after the first refusal, when it still allows a second question.
+            val canAsk = shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
+            (if (canAsk) requestSound else requestSoundAgain).launch(Manifest.permission.RECORD_AUDIO)
         }
         focusOverlay.onInspect = { point -> capturePreviewDetail(focusOverlay.inPicture(point)) }
         focusOverlay.inPicture = { point ->
@@ -166,24 +189,14 @@ class MainActivity : ComponentActivity() {
                 it.inPicture(point)
             } ?: point
         }
-        lastPhoto = savedInstanceState?.getString("lastPhoto")?.let(Uri::parse)
-        findViewById<Button>(R.id.review_photo).setOnClickListener {
-            val uri = lastPhoto
-            if (uri == null) chooseReviewPhoto.launch(arrayOf("image/jpeg"))
-            else if (!savingPhoto) startActivity(PhotoReviewActivity.savedPhoto(this, uri))
-        }
-        depthButton = findViewById(R.id.open_depth_lab)
-        depthButton.setOnClickListener { openCameraScreen(Intent(this, DepthLabActivity::class.java)) }
-        burstButton = findViewById(R.id.open_burst)
-        burstButton.setOnClickListener {
-            if (Build.VERSION.SDK_INT >= 29) openCameraScreen(BurstActivity.open(this, sizeSwitch.isChecked))
-        }
+        reviewButton = findViewById(R.id.review_photo)
+        reviewButton.clipToOutline = true
+        reviewButton.setOnClickListener { openLastShot() }
+        savedInstanceState?.getString("lastShot")?.let { showLastShot(Uri.parse(it)) }
+        menuButton = findViewById(R.id.camera_menu)
+        menuButton.setOnClickListener { showMenu() }
         sizeSwitch = findViewById(R.id.camera_size)
         sizeSwitch.setOnCheckedChangeListener { _, _ -> applySize() }
-        findViewById<Button>(R.id.check_updates).setOnClickListener { updates.check(manual = true) }
-        findViewById<Button>(R.id.camera_check).setOnClickListener { checkCamera() }
-        policyButton = findViewById(R.id.camera_policy)
-        policyButton.setOnClickListener { showPolicyChoices() }
         savedInstanceState?.getString("policyDocument")?.let { text ->
             applyPolicy(text, PolicyDocument.parse(text))
         }
@@ -197,7 +210,7 @@ class MainActivity : ComponentActivity() {
         permissionRequested = savedInstanceState?.getBoolean("cameraPermissionRequested") ?: false
         permissionButton.setOnClickListener {
             if (permissionRequested && !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)) {
-                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+                openAppSettings()
             } else {
                 permissionRequested = true
                 requestPermission.launch(Manifest.permission.CAMERA)
@@ -225,9 +238,82 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("cameraPermissionRequested", permissionRequested)
         outState.putString("policyDocument", policyDocument)
-        outState.putString("lastPhoto", lastPhoto?.toString())
+        outState.putString("lastShot", lastShot?.toString())
         outState.putBoolean("videoMode", videoMode)
         super.onSaveInstanceState(outState)
+    }
+
+    private fun chooseMode(video: Boolean) {
+        if (video == videoMode) return
+        videoMode = video
+        releaseCamera()
+        startCamera()
+        // Ask only once. After a refusal, the button on the screen offers it again.
+        if (video && !canRecordSound() && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
+            requestSound.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    private fun canRecordSound() =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private fun openAppSettings() =
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+
+    private fun showMenu() {
+        val choices = PopupMenu(this, menuButton)
+        choices.inflate(R.menu.camera)
+        val menu = choices.menu
+        val build = PackageInfoCompat.getLongVersionCode(packageManager.getPackageInfo(packageName, 0))
+        menu.findItem(R.id.check_updates).title = getString(R.string.update_check_build, build)
+        menu.findItem(R.id.open_burst).isVisible = canMergePhotos && previewUseCase != null
+        menu.findItem(R.id.open_depth_lab).isVisible = previewUseCase != null
+        menu.findItem(R.id.camera_policy).isVisible = analysis != null
+        menu.findItem(R.id.camera_policy)
+            .setTitle(if (policyDocument == null) R.string.policy_baseline else R.string.policy_learned)
+        choices.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                R.id.open_burst -> if (Build.VERSION.SDK_INT >= 29) openCameraScreen(BurstActivity.open(this, sizeSwitch.isChecked))
+                R.id.open_depth_lab -> openCameraScreen(Intent(this, DepthLabActivity::class.java))
+                R.id.camera_check -> checkCamera()
+                R.id.camera_policy -> showPolicyChoices()
+                R.id.check_updates -> updates.check(manual = true)
+                else -> return@setOnMenuItemClickListener false
+            }
+            true
+        }
+        choices.show()
+    }
+
+    private fun openLastShot() {
+        val uri = lastShot
+        if (uri == null) {
+            chooseReviewPhoto.launch(arrayOf("image/jpeg"))
+        } else if (contentResolver.getType(uri)?.startsWith("video/") == true) {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            } catch (error: ActivityNotFoundException) {
+                Log.d("AcuityCamera", "Could not play video", error)
+                say(R.string.video_open_failed)
+            }
+        } else {
+            startActivity(PhotoReviewActivity.savedPhoto(this, uri))
+        }
+    }
+
+    private fun showLastShot(uri: Uri) {
+        lastShot = uri
+        if (Build.VERSION.SDK_INT < 29) return
+        val side = reviewButton.layoutParams.width
+        analysisExecutor.execute {
+            val picture = runCatching { contentResolver.loadThumbnail(uri, Size(2 * side, 2 * side), null) }
+                .onFailure { Log.d("AcuityCamera", "Could not load thumbnail", it) }.getOrNull()
+            runOnUiThread {
+                if (isDestroyed || uri != lastShot) return@runOnUiThread
+                reviewButton.scaleType = if (picture == null) ImageView.ScaleType.CENTER else ImageView.ScaleType.CENTER_CROP
+                if (picture == null) reviewButton.setImageResource(R.drawable.ic_photo) else reviewButton.setImageBitmap(picture)
+            }
+        }
     }
 
     private fun checkCamera() {
@@ -237,7 +323,7 @@ class MainActivity : ComponentActivity() {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 report.onSuccess(::showCameraReport).onFailure { error ->
                     Log.w("AcuityCamera", "Could not read camera capabilities", error)
-                    showCameraMessage(R.string.camera_unavailable)
+                    say(R.string.camera_unavailable)
                 }
             }
         }
@@ -301,24 +387,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun importPolicy(uri: Uri) {
-        policyButton.isEnabled = false
         analysisExecutor.execute {
             try {
                 val text = checkNotNull(contentResolver.openInputStream(uri)).use(PolicyDocument::read)
                 val policy = PolicyDocument.parse(text)
                 runOnUiThread {
-                    if (!isDestroyed) {
-                        applyPolicy(text, policy)
-                        policyButton.isEnabled = true
-                    }
+                    if (!isDestroyed) applyPolicy(text, policy)
                 }
             } catch (error: Exception) {
                 Log.w("AcuityCamera", "Could not import attention policy", error)
                 runOnUiThread {
-                    if (!isDestroyed) {
-                        policyButton.isEnabled = true
-                        Toast.makeText(this, R.string.policy_invalid, Toast.LENGTH_SHORT).show()
-                    }
+                    if (!isDestroyed) say(R.string.policy_invalid)
                 }
             }
         }
@@ -327,25 +406,30 @@ class MainActivity : ComponentActivity() {
     private fun applyPolicy(text: String?, policy: LearnedAttentionPolicy?) {
         policyDocument = text
         selectedPolicy.set(policy)
-        policyButton.setText(if (policy == null) R.string.policy_baseline else R.string.policy_learned)
     }
 
     private fun showPermission() {
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
-            status.setText(R.string.camera_unavailable)
+            say(R.string.camera_unavailable, stays = true)
             return
         }
         val needsSettings = permissionRequested && !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)
         permissionButton.setText(if (needsSettings) R.string.camera_settings else R.string.camera_permission)
-        permissionButton.visibility = View.VISIBLE
-        status.setText(R.string.camera_permission_needed)
+        showPermissionPanel(true)
+    }
+
+    private fun showPermissionPanel(show: Boolean) {
+        findViewById<View>(R.id.camera_permission_panel).visibility = if (show) View.VISIBLE else View.GONE
+        for (id in listOf(R.id.camera_controls, R.id.camera_mode)) {
+            findViewById<View>(id).visibility = if (show) View.INVISIBLE else View.VISIBLE
+        }
     }
 
     private fun startCamera() {
         if (startingCamera || previewUseCase != null) return
         startingCamera = true
-        permissionButton.visibility = View.GONE
-        status.setText(R.string.camera_starting)
+        showPermissionPanel(false)
+        say(R.string.camera_starting, stays = true)
         updateShutter()
         previewView.doOnLayout {
             val future = ProcessCameraProvider.getInstance(this)
@@ -362,7 +446,7 @@ class MainActivity : ComponentActivity() {
                     }
                 } catch (error: Exception) {
                     Log.w("AcuityCamera", "Could not start camera", error)
-                    status.setText(R.string.camera_unavailable)
+                    say(R.string.camera_unavailable, stays = true)
                 } finally {
                     startingCamera = false
                     updateShutter()
@@ -488,7 +572,7 @@ class MainActivity : ComponentActivity() {
             tryUseCases(createPreview(highDetail = false), null, analyzeDepth = true)
                 ?: tryUseCases(createPreview(highDetail = false), null, analyzeDepth = false),
         ).also {
-            showCameraMessage(if (videoMode) R.string.video_unavailable else R.string.photo_unavailable)
+            say(if (videoMode) R.string.video_unavailable else R.string.photo_unavailable)
         }
         frontCamera = selector == CameraSelector.DEFAULT_FRONT_CAMERA
         focusOverlay.bind(previewView, camera)
@@ -511,15 +595,8 @@ class MainActivity : ComponentActivity() {
             analysisExecutor,
             AttentionAnalyzer(selectedPolicy::get) { frame -> liveDepth.offer(frame, binding) },
         )
-        policyButton.visibility = if (analysis != null) View.VISIBLE else View.GONE
-        depthButton.visibility = View.VISIBLE
         sizeSwitch.visibility = View.VISIBLE
-        burstButton.visibility = if (Build.VERSION.SDK_INT >= 29 && BurstActivity.burstCamera(this) != null) {
-            View.VISIBLE
-        } else {
-            View.GONE
-        }
-        modeButton.visibility = View.VISIBLE
+        canMergePhotos = Build.VERSION.SDK_INT >= 29 && BurstActivity.burstCamera(this) != null
         if (previewView.previewStreamState.value == PreviewView.StreamState.STREAMING) showViewfinderStatus()
         updateShutter()
     }
@@ -541,10 +618,6 @@ class MainActivity : ComponentActivity() {
     private fun openCameraScreen(screen: Intent) {
         if (savingPhoto || startingVideo || recording != null || finishingVideo || previewUseCase == null) return
         releaseCamera()
-        depthButton.visibility = View.GONE
-        sizeSwitch.visibility = View.GONE
-        burstButton.visibility = View.GONE
-        modeButton.visibility = View.GONE
         updateShutter()
         openScreen.launch(screen)
     }
@@ -564,31 +637,61 @@ class MainActivity : ComponentActivity() {
         steadyView?.anchor = PhotoPoint(0.5f, 0.5f)
     }
 
-    private fun showViewfinderStatus() {
-        status.setText(when {
-            recording != null && !finishingVideo -> R.string.video_recording
-            analysis == null -> R.string.camera_tap_without_depth
-            else -> R.string.camera_tap_to_focus
-        })
+    /** Shows a message over the picture. Unless it [stays], it fades so that it does not cover the view. */
+    private fun say(message: CharSequence, stays: Boolean = false) {
+        status.removeCallbacks(hideStatus)
+        status.animate().cancel()
+        status.alpha = 1f
+        status.text = message
+        if (!stays) status.postDelayed(hideStatus, 4000L)
     }
 
+    private fun say(message: Int, stays: Boolean = false) = say(getString(message), stays)
+
+    private fun showViewfinderStatus() = say(when {
+        recording == null || finishingVideo -> R.string.camera_tap_to_focus
+        canRecordSound() -> R.string.video_recording
+        else -> R.string.video_recording_silent
+    })
+
     private fun updateShutter() {
-        val busy = savingPhoto || startingVideo || recording != null || finishingVideo
-        focusOverlay.capturePending = savingPhoto || startingVideo
-        depthButton.isEnabled = !busy && !startingCamera
-        sizeSwitch.isEnabled = depthButton.isEnabled
-        burstButton.isEnabled = depthButton.isEnabled
-        modeButton.isEnabled = !busy && !startingCamera
-        modeButton.setText(if (videoMode) R.string.photo_mode else R.string.video_mode)
-        findViewById<Button>(R.id.review_photo).isEnabled = !busy
-        shutterButton.visibility = if (photoCapture != null || videoCapture != null) View.VISIBLE else View.GONE
-        shutterButton.isEnabled = !savingPhoto && !startingVideo && !finishingVideo &&
-            (recording != null || previewView.previewStreamState.value == PreviewView.StreamState.STREAMING)
-        shutterButton.setText(when {
-            savingPhoto -> R.string.photo_saving
+        val waiting = when {
+            savingPhoto -> R.string.burst_hold_still
             startingVideo -> R.string.video_starting
             finishingVideo -> R.string.video_saving
-            recording != null -> R.string.video_stop
+            else -> null
+        }
+        val busyRing = findViewById<View>(R.id.camera_busy)
+        val waited = busyRing.visibility == View.VISIBLE
+        busyRing.visibility = if (waiting == null) View.GONE else View.VISIBLE
+        if (waiting != null) say(waiting, stays = true) else if (waited) hideStatus.run()
+
+        val isRecording = recording != null && !finishingVideo
+        val busy = waiting != null || isRecording
+        focusOverlay.capturePending = savingPhoto || startingVideo
+        // Recording leaves only what is useful then, and turning the phone must not restart this screen and end it.
+        findViewById<View>(R.id.camera_top).visibility = if (isRecording) View.INVISIBLE else View.VISIBLE
+        for (view in listOf(modeChoice, reviewButton)) view.alpha = if (isRecording) 0f else 1f
+        timer.visibility = if (isRecording) View.VISIBLE else View.GONE
+        previewView.keepScreenOn = isRecording
+        requestedOrientation = if (recording != null || startingVideo) {
+            ActivityInfo.SCREEN_ORIENTATION_LOCKED
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+
+        sizeSwitch.isEnabled = !busy && !startingCamera
+        menuButton.isEnabled = !busy
+        soundButton.isEnabled = !busy
+        soundButton.visibility = if (videoMode && !canRecordSound()) View.VISIBLE else View.GONE
+        for (i in 0 until modeChoice.childCount) modeChoice.getChildAt(i).isEnabled = !busy && !startingCamera
+        reviewButton.isEnabled = !busy
+        shutterButton.isEnabled = waiting == null && (photoCapture != null || videoCapture != null) &&
+            (recording != null || previewView.previewStreamState.value == PreviewView.StreamState.STREAMING)
+        shutterButton.isActivated = videoMode
+        shutterButton.isSelected = isRecording
+        shutterButton.contentDescription = getString(when {
+            isRecording -> R.string.video_stop
             videoMode -> R.string.video_record
             else -> R.string.photo_take
         })
@@ -603,7 +706,7 @@ class MainActivity : ComponentActivity() {
             File.createTempFile("acuity-detail-", ".jpg", directory)
         } catch (error: IOException) {
             Log.w("AcuityCamera", "Could not create detail frame", error)
-            showCameraMessage(R.string.detail_load_failed)
+            say(R.string.detail_load_failed)
             return
         }
         val metadata = ImageCapture.Metadata().apply { isReversedHorizontal = frontCamera }
@@ -669,7 +772,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Life size shows more detail than one frame holds. Merged photos are upright only. */
-    private fun mergesPhotos() = sizeSwitch.isChecked && burstButton.visibility == View.VISIBLE &&
+    private fun mergesPhotos() = sizeSwitch.isChecked && canMergePhotos &&
         previewView.display?.rotation == Surface.ROTATION_0
 
     private fun takePhoto(capture: ImageCapture) {
@@ -690,7 +793,7 @@ class MainActivity : ComponentActivity() {
             override fun onImageSaved(result: ImageCapture.OutputFileResults) {
                 if (isDestroyed) return
                 val uri = result.savedUri
-                if (uri != null) lastPhoto = uri
+                if (uri != null) showLastShot(uri)
                 if (uri == null) {
                     finishPhotoSave(getString(R.string.photo_saved))
                 } else {
@@ -719,6 +822,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @SuppressLint("MissingPermission") // canRecordSound checks it.
     private fun startVideo(capture: VideoCapture<Recorder>) {
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, "AcuityFrame_${System.currentTimeMillis()}.mp4")
@@ -732,18 +836,26 @@ class MainActivity : ComponentActivity() {
             .build()
         previewView.display?.let { capture.targetRotation = it.rotation }
         try {
-            recording = capture.output.prepareRecording(this, output)
-                .start(ContextCompat.getMainExecutor(this)) { event ->
-                    when (event) {
-                        is VideoRecordEvent.Start -> if (!isDestroyed) showViewfinderStatus()
-                        is VideoRecordEvent.Finalize -> finishVideo(event)
-                    }
+            val pending = capture.output.prepareRecording(this, output)
+            if (canRecordSound()) pending.withAudioEnabled()
+            recording = pending.start(ContextCompat.getMainExecutor(this)) { event ->
+                showRecordedTime(event.recordingStats.recordedDurationNanos)
+                when (event) {
+                    is VideoRecordEvent.Start -> if (!isDestroyed) showViewfinderStatus()
+                    is VideoRecordEvent.Finalize -> finishVideo(event)
                 }
+            }
+            showRecordedTime(0)
+            updateShutter()
         } catch (error: RuntimeException) {
             Log.w("AcuityCamera", "Could not start recording", error)
-            showCameraMessage(R.string.video_failed)
+            updateShutter()
+            say(R.string.video_failed)
         }
-        updateShutter()
+    }
+
+    private fun showRecordedTime(nanos: Long) {
+        timer.text = DateUtils.formatElapsedTime(nanos / 1_000_000_000)
     }
 
     private fun stopVideo() {
@@ -751,7 +863,6 @@ class MainActivity : ComponentActivity() {
         if (finishingVideo) return
         finishingVideo = true
         active.stop()
-        showViewfinderStatus()
         updateShutter()
     }
 
@@ -764,9 +875,13 @@ class MainActivity : ComponentActivity() {
                 event.error == VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE)
         if (!saved) Log.w("AcuityCamera", "Recording failed with error ${event.error}", event.cause)
         if (!isDestroyed) {
-            showViewfinderStatus()
             updateShutter()
-            showCameraMessage(if (saved) R.string.video_saved else R.string.video_failed)
+            if (saved) showLastShot(event.outputResults.outputUri)
+            say(when {
+                !saved -> R.string.video_failed
+                event.recordingStats.audioStats.hasError() -> R.string.video_saved_silent
+                else -> R.string.video_saved
+            })
         }
     }
 
@@ -793,15 +908,7 @@ class MainActivity : ComponentActivity() {
         if (isDestroyed) return
         savingPhoto = false
         updateShutter()
-        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun showCameraMessage(message: Int) {
-        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
-        }
+        say(message)
     }
 
     override fun onStop() {

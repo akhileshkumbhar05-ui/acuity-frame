@@ -36,7 +36,6 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
-import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -86,7 +85,7 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
     private lateinit var manager: CameraManager
     private lateinit var surface: SurfaceView
     private lateinit var status: TextView
-    private lateinit var shutter: Button
+    private lateinit var shutter: View
     private lateinit var cameraId: String
     private lateinit var camera: C
     private lateinit var previewSize: Size
@@ -118,11 +117,12 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
         setContentView(R.layout.activity_burst)
         status = findViewById(R.id.burst_status)
         shutter = findViewById(R.id.burst_shutter)
+        shutter.isEnabled = false
         surface = findViewById(R.id.burst_preview)
         root = findViewById(R.id.burst_root)
         zoom = intent.getFloatExtra(ZOOM, 1f)
         takeNow = savedInstanceState == null && intent.getBooleanExtra(TAKE_NOW, false)
-        findViewById<Button>(R.id.burst_back).setOnClickListener { finish() }
+        findViewById<View>(R.id.burst_back).setOnClickListener { finish() }
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
@@ -617,12 +617,14 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
         }
     }
 
-    private fun show(message: Int, ready: Boolean) = show(getString(message), ready)
+    private fun show(message: Int, ready: Boolean) =
+        show(getString(message), ready, working = !ready && message != R.string.camera_unavailable)
 
-    private fun show(message: String, ready: Boolean) = runOnUiThread {
+    private fun show(message: String, ready: Boolean, working: Boolean = false) = runOnUiThread {
         if (!isDestroyed) {
             status.text = message
             shutter.isEnabled = ready
+            findViewById<View>(R.id.burst_busy).visibility = if (working) View.VISIBLE else View.GONE
         }
     }
 

@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Acuity Frame</string>
+    <string name="menu_open">More options</string>
+    <string name="menu_tools">Tools</string>
+    <string name="welcome_title">See it at life size</string>
+    <string name="welcome_message">Acuity Frame shows the world through your camera at the size your eyes see it. Your photos and videos stay on this phone.</string>
     <string name="camera_permission">Allow camera</string>
     <string name="camera_settings">Open settings</string>
     <string name="camera_permission_needed">Camera access is needed for the live preview</string>
@@ -8,10 +12,8 @@
     <string name="camera_unavailable">Camera unavailable</string>
     <string name="camera_check">Camera check</string>
     <string name="camera_tap_to_focus">Tap to focus</string>
-    <string name="camera_tap_without_depth">Tap to focus · Live depth unavailable</string>
     <string name="camera_focus_unavailable">Tap to focus is unavailable on this camera</string>
     <string name="photo_take">Take photo</string>
-    <string name="photo_saving">Saving photo…</string>
     <string name="photo_saved">Photo saved to gallery</string>
     <string name="photo_saved_dimensions">Saved to gallery · %1$d × %2$d pixels</string>
     <string name="photo_failed">Couldn’t save photo</string>
@@ -21,10 +23,14 @@
     <string name="video_mode">Video</string>
     <string name="video_record">Record video</string>
     <string name="video_starting">Starting video…</string>
-    <string name="video_recording">Recording · Tap to focus</string>
+    <string name="video_recording">Tap to focus while recording</string>
+    <string name="video_recording_silent">Recording without sound</string>
+    <string name="video_allow_sound">Record sound</string>
     <string name="video_stop">Stop video</string>
     <string name="video_saving">Saving video…</string>
     <string name="video_saved">Video saved to gallery</string>
+    <string name="video_saved_silent">Video saved, but its sound couldn’t be recorded</string>
+    <string name="video_open_failed">No app can play this video</string>
     <string name="video_failed">Couldn’t save video</string>
     <string name="video_unavailable">Video recording is unavailable on this camera</string>
     <string name="size_life">Life size</string>
@@ -34,10 +40,11 @@
     <string name="policy_choose">Attention policy</string>
     <string name="policy_use_baseline">Use baseline</string>
     <string name="policy_import">Import learned policy</string>
-    <string name="policy_baseline">Policy: Baseline</string>
-    <string name="policy_learned">Policy: Learned</string>
+    <string name="policy_baseline">Attention policy: Baseline</string>
+    <string name="policy_learned">Attention policy: Learned</string>
     <string name="policy_invalid">Couldn’t read this attention policy</string>
     <string name="update_check">Check for updates</string>
+    <string name="update_check_build">Check for updates · Build %1$d</string>
     <string name="update_available">Acuity Frame update available</string>
     <string name="update_message">Download the new version and confirm installation when Android asks.</string>
     <string name="update_download">Download update</string>
@@ -53,7 +60,7 @@
     <string name="depth_unsupported">Live depth is unavailable on this phone</string>
     <string name="depth_services_needed">Depth Lab needs Google Play Services for AR</string>
     <string name="depth_camera_failed">Couldn’t start the depth camera</string>
-    <string name="review_open">Review photo</string>
+    <string name="review_open">Open last photo or video</string>
     <string name="review_overview">Photo overview</string>
     <string name="review_instruction">Tap an area to inspect its detail</string>
     <string name="review_detail">Original detail</string>
@@ -62,12 +69,11 @@
     <string name="review_clarity_on">Clarity on</string>
     <string name="review_clarity_off">Clarity off</string>
     <string name="full_sensor_test">50 MP test</string>
-    <string name="full_sensor_start">Run test</string>
-    <string name="full_sensor_aim">Rest the phone on something steady, facing small print in bright light</string>
+    <string name="full_sensor_aim">Rest the phone on something steady, facing small print in bright light, then press the button</string>
     <string name="full_sensor_step">Testing %1$d of %2$d · Keep the phone still</string>
     <string name="full_sensor_done">Test finished</string>
     <string name="burst_open">Burst photo</string>
-    <string name="burst_take">Take burst</string>
+    <string name="burst_take">Take burst photo</string>
     <string name="burst_unsupported">This phone doesn’t offer RAW bursts to other apps</string>
     <string name="burst_focusing">Focusing…</string>
     <string name="burst_focused">Focused · Ready</string>

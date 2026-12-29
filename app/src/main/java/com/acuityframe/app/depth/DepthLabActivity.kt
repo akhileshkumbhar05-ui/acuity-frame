@@ -7,7 +7,6 @@ import android.os.Bundle
 import android.util.Log
 import android.view.Surface
 import android.view.View
-import android.widget.Button
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.core.content.ContextCompat
@@ -35,7 +34,7 @@ class DepthLabActivity : ComponentActivity() {
         surface = findViewById(R.id.depth_preview)
         reading = findViewById(R.id.depth_reading)
         reticle = findViewById(R.id.depth_reticle)
-        findViewById<Button>(R.id.depth_back).setOnClickListener { finish() }
+        findViewById<View>(R.id.depth_back).setOnClickListener { finish() }
         installRequested = savedInstanceState?.getBoolean("depthInstallRequested") ?: false
 
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.depth_root)) { view, insets ->
