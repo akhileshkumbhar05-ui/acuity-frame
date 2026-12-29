@@ -51,12 +51,15 @@ class BurstRendererTest {
         // Like a phone's curve: everything above a quarter of full light is squeezed into the last few steps.
         val tone = IntArray(1 shl 14) { if (it < 4096) it * 240 / 4096 else 240 + (it - 4096) * 15 / 12288 }
         val label = 10000
-        fun shown(ratio: Float) = (label * ratio).toInt().let { tone[it] * highlightDetail(ratio, it, tone) }
+        fun shown(ratio: Float) = (label * ratio).toInt().let { tone[it] * highlightDetail(ratio, it, tone, highlightShare(ratio, it, tone)) }
         assertEquals(tone[label].toFloat(), shown(1f), 0.1f)
         assertTrue("print ${shown(0.7f)} on ${shown(1f)}", shown(0.7f) in 170f..200f)
+        // A red stroke keeps its red light and loses the rest.
+        val share = highlightShare(0.4f, 4000, tone)
+        assertTrue(highlightDetail(0.98f, 9800, tone, share) > 0.95f && highlightDetail(0.4f, 4000, tone, share) < 0.6f)
         // Areas in the middle tones already show their contrast, and noise can make dark pixels negative.
-        assertEquals(1f, highlightDetail(0.7f, 2000, tone), 0f)
-        assertEquals(1f, highlightDetail(-0.1f, 0, tone), 0f)
+        assertEquals(0f, highlightShare(0.7f, 2000, tone), 0f)
+        assertEquals(0f, highlightShare(-0.1f, 0, tone), 0f)
     }
 
     @Test
