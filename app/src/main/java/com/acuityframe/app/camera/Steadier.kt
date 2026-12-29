@@ -11,6 +11,7 @@ import kotlin.math.max
 /**
  * Cancels hand shake by moving the picture back as far as it slipped, within a spare border.
  * How long to hold on has later costs: holding uses up the border, and letting go shows the shake.
+ * What it shows changes speed gently, so following a deliberate move does not start with a jump.
  * [choose] picks one of [HOLDS] for each situation. The default was learned in SteadierTest.
  */
 internal class Steadier(private val choose: (situation: Int) -> Int = LEARNED::get) {
@@ -21,6 +22,8 @@ internal class Steadier(private val choose: (situation: Int) -> Int = LEARNED::g
         private set
     private var speedX = 0f
     private var speedY = 0f
+    private var shownX = 0f
+    private var shownY = 0f
 
     /** Takes how far the picture slipped in the last [seconds], as a share of the border. */
     fun move(slipX: Float, slipY: Float, seconds: Float) {
@@ -31,17 +34,28 @@ internal class Steadier(private val choose: (situation: Int) -> Int = LEARNED::g
         val used = max(abs(x), abs(y))
         val moving = if (speed < 1.5f) 0 else if (speed < 5) 1 else 2
         val room = if (used < 0.4f) 0 else if (used < 0.8f) 1 else 2
-        val keep = exp(-seconds / HOLDS[choose(moving * 3 + room)])
-        x = ((x + slipX) * keep).coerceIn(-1f, 1f)
-        y = ((y + slipY) * keep).coerceIn(-1f, 1f)
+        val choice = choose(moving * 3 + room)
+        val ease = 1 - exp(-seconds / 0.2f)
+        shownX += (FOLLOWS[choice] * speedX + x / HOLDS[choice] - shownX) * ease
+        shownY += (FOLLOWS[choice] * speedY + y / HOLDS[choice] - shownY) * ease
+        val nextX = (x + slipX - shownX * seconds).coerceIn(-1f, 1f)
+        val nextY = (y + slipY - shownY * seconds).coerceIn(-1f, 1f)
+        // At the end of the border the picture moves with the hand, and goes on from that speed.
+        if (abs(nextX) == 1f) shownX = (x + slipX - nextX) / seconds
+        if (abs(nextY) == 1f) shownY = (y + slipY - nextY) / seconds
+        x = nextX
+        y = nextY
     }
 
     companion object {
         /** Seconds until most of the correction has been let go. */
-        val HOLDS = floatArrayOf(0.1f, 0.4f, 1.5f)
+        val HOLDS = floatArrayOf(0.5f, 1f, 3f)
+
+        /** For each of those, how much of a steady move the picture follows at once. */
+        private val FOLLOWS = floatArrayOf(0.9f, 0.4f, 0f)
 
         /** For each of three speeds, the choice with plenty, some and hardly any border left. */
-        val LEARNED = intArrayOf(2, 2, 1, 2, 2, 2, 1, 0, 0)
+        val LEARNED = intArrayOf(2, 2, 1, 2, 2, 0, 2, 0, 0)
     }
 }
 

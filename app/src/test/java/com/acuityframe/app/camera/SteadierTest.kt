@@ -12,9 +12,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SteadierTest {
-    private val sizes = listOf(0.6, 1.0, 1.6)
+    private val sizes = listOf(0.3, 0.5, 0.8)
 
-    // shortcut: this shake is invented, so record real hands before trusting small differences.
+    // shortcut: this shake is invented, and only its strength is set from one person's clips. Record more hands before trusting small differences.
     /** How far a picture slips in each frame at 30 a second, in borders: slow wander, sway, tremor and deliberate moves. */
     private fun shake(seed: Int, frames: Int = 1800): List<Pair<Float, Float>> {
         val random = Random(seed)
@@ -33,7 +33,7 @@ class SteadierTest {
             if (--left <= 0) {
                 moving = !moving
                 left = if (moving) random.nextInt(15, 45) else random.nextInt(100, 250)
-                val speed = if (moving) random.nextDouble(0.2, 0.8) else 0.0
+                val speed = if (moving) random.nextDouble(0.05, 0.22) else 0.0
                 val direction = random.nextDouble(2 * PI)
                 goalX = speed * cos(direction)
                 goalY = speed * sin(direction)
@@ -54,7 +54,7 @@ class SteadierTest {
             steadier.move(slipX, slipY, 1 / 30f)
             val shownX = slipX - (steadier.x - x)
             val shownY = slipY - (steadier.y - y)
-            val cost = (hypot(shownX - lastX, shownY - lastY) + 0.1f * hypot(shownX, shownY)).coerceAtMost(1f)
+            val cost = (hypot(shownX - lastX, shownY - lastY) + 0.1f * hypot(shownX, shownY)).coerceAtMost(0.27f)
             lastX = shownX
             lastY = shownY
             afterFrame(cost)

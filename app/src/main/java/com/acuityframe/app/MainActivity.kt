@@ -130,6 +130,7 @@ class MainActivity : ComponentActivity() {
 
     /** Holds the viewfinder and recordings still, or null while the plain one is used. */
     private var steadyView: SteadyView? = null
+    private var takingPlainPhoto = false
     private var canSteady = true
     private var startingCamera = false
     private var permissionRequested = false
@@ -357,7 +358,7 @@ class MainActivity : ComponentActivity() {
         }
         val size = (wanted ?: 1f).coerceIn(limits.minZoomRatio, limits.maxZoomRatio)
         // Part of the zoom is left to the viewfinder, which needs the border it hides to hold the picture still.
-        val crop = if (steadyView == null) 1f else size.coerceIn(1f, STEADY_CROP)
+        val crop = if (steadyView == null || takingPlainPhoto) 1f else size.coerceIn(1f, STEADY_CROP)
         val zoom = size / crop
         // Changing size in the middle of a recording would look like a jump.
         if (recording != null) return
@@ -789,7 +790,7 @@ class MainActivity : ComponentActivity() {
             values,
         ).build()
         previewView.display?.let { capture.targetRotation = it.rotation }
-        capture.takePicture(output, ContextCompat.getMainExecutor(this), object : ImageCapture.OnImageSavedCallback {
+        val saved = object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(result: ImageCapture.OutputFileResults) {
                 if (isDestroyed) return
                 val uri = result.savedUri
@@ -805,7 +806,16 @@ class MainActivity : ComponentActivity() {
                 Log.w("AcuityCamera", "Could not save photo", error)
                 finishPhotoSave(getString(R.string.photo_failed))
             }
-        })
+        }
+        val executor = ContextCompat.getMainExecutor(this)
+        val view = steadyView
+        val camera = camera
+        if (view == null || camera == null) return capture.takePicture(output, executor, saved)
+        // The photo has to show what the screen shows, so the camera does all of the zoom for it.
+        val zoom = (camera.cameraInfo.zoomState.value?.zoomRatio ?: 1f) * view.crop
+        takingPlainPhoto = true
+        view.crop = 1f
+        camera.cameraControl.setZoomRatio(zoom).addListener({ capture.takePicture(output, executor, saved) }, executor)
     }
 
     private fun prepareVideo() {
@@ -907,6 +917,10 @@ class MainActivity : ComponentActivity() {
     private fun finishPhotoSave(message: CharSequence) {
         if (isDestroyed) return
         savingPhoto = false
+        if (takingPlainPhoto) {
+            takingPlainPhoto = false
+            applySize()
+        }
         updateShutter()
         say(message)
     }
@@ -927,5 +941,5 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** How much of a zoom the steady viewfinder does itself, which hides 4% of the picture on each side. */
-private const val STEADY_CROP = 1.09f
+/** How much of a zoom the steady viewfinder does itself, which hides 12% of the picture on each side. */
+private const val STEADY_CROP = 1.33f
