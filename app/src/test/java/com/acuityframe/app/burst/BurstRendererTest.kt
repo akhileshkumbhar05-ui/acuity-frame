@@ -47,19 +47,22 @@ class BurstRendererTest {
     }
 
     @Test
-    fun palePrintOnAWhiteLabelStaysVisible() {
+    fun thinPrintOnAWhiteLabelStaysVisible() {
         // Like a phone's curve: everything above a quarter of full light is squeezed into the last few steps.
         val tone = IntArray(1 shl 14) { if (it < 4096) it * 240 / 4096 else 240 + (it - 4096) * 15 / 12288 }
-        val label = 10000
-        fun shown(ratio: Float) = (label * ratio).toInt().let { tone[it] * highlightDetail(ratio, it, tone, highlightShare(ratio, it, tone)) }
-        assertEquals(tone[label].toFloat(), shown(1f), 0.1f)
-        assertTrue("print ${shown(0.7f)} on ${shown(1f)}", shown(0.7f) in 170f..200f)
-        // A red stroke keeps its red light and loses the rest.
-        val share = highlightShare(0.4f, 4000, tone)
-        assertTrue(highlightDetail(0.98f, 9800, tone, share) > 0.95f && highlightDetail(0.4f, 4000, tone, share) < 0.6f)
-        // Areas in the middle tones already show their contrast, and noise can make dark pixels negative.
-        assertEquals(0f, highlightShare(0.7f, 2000, tone), 0f)
-        assertEquals(0f, highlightShare(-0.1f, 0, tone), 0f)
+        // A darker board, then a label with a gray stroke and a red one, each two pixels wide.
+        fun light(x: Int, channel: Int) = when {
+            x < 220 -> 1500
+            x in 255..256 || x in 270..271 && channel > 0 -> 6000
+            else -> 10000
+        }
+        val levels = ShortArray(300 * 40 * 3) { light(it / 3 % 300, it % 3).toShort() }
+        val kept = keepPalePrint(levels, 300, FloatArray(300 * 40) { 50f }, List(3) { tone }, 1)
+        fun kept(x: Int, channel: Int) = kept[(20 * 300 + x) * 3 + channel].toInt() and 255
+        assertTrue("gray ${kept(255, 1)} ${kept(256, 1)}", (0..2).all { kept(255, it) in 60..180 && kept(256, it) in 60..180 })
+        assertTrue("red ${kept(270, 0)} ${kept(270, 1)}", kept(270, 0) == 255 && kept(270, 1) < 180)
+        // Paper, the board and the edge between them stay as they are.
+        for (x in listOf(5, 218, 219, 220, 221, 240, 263, 290)) for (c in 0..2) assertTrue("$x: ${kept(x, c)}", kept(x, c) >= 250)
     }
 
     @Test

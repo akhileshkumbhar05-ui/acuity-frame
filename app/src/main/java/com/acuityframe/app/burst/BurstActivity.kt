@@ -484,10 +484,9 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
     /** Fills the screen's width like the preview did, so the photo is life-size too. */
     private fun showPhoto(photo: Uri?, message: String) = runOnUiThread {
         if (!lifeSize || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@runOnUiThread
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-        if (photo != null) {
+        if (photo == null) Toast.makeText(this, message, Toast.LENGTH_LONG).show() else {
             setResult(RESULT_OK, Intent().setData(photo))
-            startActivity(PhotoReviewActivity.savedPhoto(this, photo))
+            startActivity(PhotoReviewActivity.savedPhoto(this, photo, message))
         }
         if (intent.getBooleanExtra(TAKE_NOW, false)) finish()
     }

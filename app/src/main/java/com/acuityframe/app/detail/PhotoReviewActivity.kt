@@ -57,6 +57,7 @@ class PhotoReviewActivity : ComponentActivity() {
             insets
         }
         overview.onPhotoPoint = ::showDetail
+        intent.getStringExtra(NOTE)?.let { instruction.text = "$it\n${getString(R.string.review_instruction)}" }
 
         val uri = intent.data
         val name = intent.getStringExtra(TEMPORARY_NAME)
@@ -144,13 +145,15 @@ class PhotoReviewActivity : ComponentActivity() {
     internal companion object {
         private const val CLARITY_ENABLED = "clarityEnabled"
         private const val TEMPORARY_NAME = "temporaryDetailName"
+        private const val NOTE = "note"
         private const val DETAIL_X = "detailX"
         private const val DETAIL_Y = "detailY"
 
         fun detailDirectory(context: Context): File = File(context.cacheDir, "photo-detail")
 
-        fun savedPhoto(context: Context, uri: Uri): Intent =
-            Intent(context, PhotoReviewActivity::class.java).setData(uri)
+        /** [note] says how the photo was made. */
+        fun savedPhoto(context: Context, uri: Uri, note: String? = null): Intent =
+            Intent(context, PhotoReviewActivity::class.java).setData(uri).putExtra(NOTE, note)
 
         fun previewDetail(context: Context, file: File, point: PhotoPoint): Intent =
             Intent(context, PhotoReviewActivity::class.java)

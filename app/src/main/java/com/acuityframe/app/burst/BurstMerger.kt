@@ -160,29 +160,6 @@ internal class BurstMerger(private val format: RawFormat, private val frames: Li
         }
     }
 
-    /** The reference's red, green and blue, each averaged over blocks of 8 x 8 sensor pixels. */
-    fun surroundings(): List<Plane> {
-        val columns = rawWidth / BLOCK
-        val rows = rawHeight / BLOCK
-        val planes = List(3) { Plane(columns, rows, FloatArray(columns * rows)) }
-        IntStream.range(0, rows).parallel().forEach { row ->
-            val raw = ShortArray(rawWidth)
-            for (y in row * BLOCK until (row + 1) * BLOCK) {
-                frames[referenceIndex].readRow(y, raw, 0, rawWidth)
-                for (x in 0 until columns * BLOCK) {
-                    val filter = (y and 1) * 2 + (x and 1)
-                    val color = format.colors[filter]
-                    val black = format.black[filter]
-                    // Green has twice as many samples in each block.
-                    val share = (if (color == 1) 2f else 4f) / (BLOCK * BLOCK)
-                    planes[color].data[row * columns + x / BLOCK] +=
-                        ((raw[x].toInt() and 0xffff) - black) / (format.white - black) * share
-                }
-            }
-        }
-        return planes
-    }
-
     /** Where the middle of a merged pixel falls among the sensor pixels. */
     private fun onSensor(position: Int) = (position + 0.5f) / scale - 0.5f
 
@@ -291,7 +268,6 @@ internal class BurstMerger(private val format: RawFormat, private val frames: Li
     private companion object {
         const val LEVELS = 32000f
         const val PHASES = 32
-        const val BLOCK = 8
         val KERNEL = kernel(0.5f)
 
         // A finer grid is only worth having if each pixel listens to the samples closest to it.

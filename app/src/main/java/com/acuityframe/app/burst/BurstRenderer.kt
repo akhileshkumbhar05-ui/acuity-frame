@@ -24,8 +24,7 @@ internal fun renderBurst(merger: BurstMerger, format: RawFormat, color: ColorRen
     val height = merger.height
     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     val tones = if (phone != null) phoneTones(merger, color, phone) else plainTones(merger, color)
-    val surroundings = merger.surroundings()
-    // How much of its red, green and blue each pixel keeps, out of 255, once detail in the highlights is restored.
+    // How much of its red, green and blue each pixel keeps, out of 255, once pale print is restored.
     val kept = ByteArray(width * height * 3)
     // Blur from the lens and sensor covers more pixels on a finer grid.
     val reach = width / format.width
@@ -33,42 +32,34 @@ internal fun renderBurst(merger: BurstMerger, format: RawFormat, color: ColorRen
     IntStream.range(0, (height + STRIP - 1) / STRIP).parallel().forEach { strip ->
         val first = strip * STRIP
         val last = minOf(first + STRIP, height)
-        // Sharpening needs neighboring rows on each side.
-        val top = maxOf(0, first - 2 * reach)
-        val bottom = minOf(height, last + 2 * reach)
+        // Sharpening and finding the paper behind print need neighboring rows on each side.
+        val margin = MARGIN * reach
+        val top = maxOf(0, first - margin)
+        val bottom = minOf(height, last + margin)
         val rgb = FloatArray((bottom - top) * width * 3)
         merger.mergeRows(top, bottom, rgb)
+        val levels = ShortArray(rgb.size)
         val pixels = IntArray((bottom - top) * width) { i ->
             var pixel = 255 shl 24
             develop(rgb, i * 3, i % width, top + i / width, merger, color) { channel, level ->
+                levels[i * 3 + channel] = level.toShort()
                 pixel = pixel or (tones[channel][level] shl (16 - 8 * channel))
             }
             pixel
         }
+        // Green carries most of the brightness.
+        val spread = FloatArray(pixels.size) { i ->
+            color.gains[1] * shade(color, 1, i % width, top + i / width, merger) * (LEVELS - 1) *
+                sqrt(format.noiseVariance(rgb[i * 3 + 1]) / merger.samples)
+        }
         val noise = FloatArray(pixels.size) { i ->
-            // Green carries most of the brightness.
-            val level = rgb[i * 3 + 1]
-            val gain = color.gains[1] * shade(color, 1, i % width, top + i / width, merger) * (LEVELS - 1)
-            val spread = gain * sqrt(format.noiseVariance(level) / merger.samples)
             // Four deviations each way, because tones are whole numbers.
-            fun tone(offset: Float) = tones[1][(level * gain + offset).toInt().coerceIn(0, LEVELS - 1)]
-            (tone(4 * spread) - tone(-4 * spread)) / 8f
+            fun tone(offset: Float) = tones[1][(levels[i * 3 + 1] + offset).toInt().coerceIn(0, LEVELS - 1)]
+            (tone(4 * spread[i]) - tone(-4 * spread[i])) / 8f
         }
         sharpen(pixels, width, noise, reach)
-        for (y in first until last) for (x in 0 until width) {
-            val i = ((y - top) * width + x) * 3
-            fun ratio(channel: Int): Float {
-                val around = surroundings[channel]
-                return rgb[i + channel] / around.at((x + 0.5f) / width * around.width - 0.5f, (y + 0.5f) / height * around.height - 0.5f)
-            }
-            var green = 0
-            develop(rgb, i, x, y, merger, color) { channel, level -> if (channel == 1) green = level }
-            val share = highlightShare(ratio(1), green, tones[1])
-            develop(rgb, i, x, y, merger, color) { channel, level ->
-                val keep = if (share == 0f) 1f else highlightDetail(ratio(channel), level, tones[channel], share)
-                kept[(y * width + x) * 3 + channel] = (255 * keep).toInt().toByte()
-            }
-        }
+        keepPalePrint(levels, width, spread, tones, reach)
+            .copyInto(kept, first * width * 3, (first - top) * width * 3, (last - top) * width * 3)
         synchronized(bitmap) {
             bitmap.setPixels(pixels, (first - top) * width, width, 0, first, width, last - first)
         }
@@ -156,25 +147,75 @@ internal fun matchTone(seen: IntArray, wanted: IntArray): IntArray {
 }
 
 /**
- * How much the tones around a pixel need help, from 0 to 1. Tones close to white squeeze differences until pale
- * print disappears, while eyes adapt to each area. [ratio] is the pixel's light compared with the area around it,
- * and [level] is its position in [tone].
+ * How much of its red, green and blue each pixel keeps, out of 255, so that pale print on white stays readable.
+ * Tones close to white squeeze differences until they disappear, while eyes adapt to each area.
+ * [levels] are positions in [tones], three for each pixel, and [noise] is their expected standard deviation.
  */
-internal fun highlightShare(ratio: Float, level: Int, tone: IntArray): Float {
-    // Noise can push the darkest pixels to zero or below.
-    if (ratio <= 0 || level == 0) return 0f
-    return ((around(ratio, level, tone) - 225) / 20f).coerceIn(0f, 1f)
+internal fun keepPalePrint(levels: ShortArray, width: Int, noise: FloatArray, tones: List<IntArray>, reach: Int): ByteArray {
+    val kept = ByteArray(levels.size)
+    val height = noise.size / width
+    // Several strips are in memory at once, so this works on a small part at a time.
+    for (start in 0 until width step TILE) {
+        val end = minOf(start + TILE, width)
+        val left = maxOf(0, start - MARGIN * reach)
+        val across = minOf(width, end + MARGIN * reach) - left
+        fun whole(i: Int) = i / across * width + left + i % across
+        val part = keepPalePrint(
+            IntArray(across * height * 3) { levels[whole(it / 3) * 3 + it % 3].toInt() }, across,
+            FloatArray(across * height) { noise[whole(it)] }, tones, reach,
+        )
+        for (y in 0 until height) {
+            val row = (y * across - left) * 3
+            part.copyInto(kept, (y * width + start) * 3, row + start * 3, row + end * 3)
+        }
+    }
+    return kept
 }
 
-/** How much of one color a pixel keeps so that it differs from the area around it as much as it really does. */
-internal fun highlightDetail(ratio: Float, level: Int, tone: IntArray, share: Float): Float {
-    if (ratio >= 1) return 1f
-    if (ratio <= 0 || tone[level] == 0) return 1f
-    val shown = tone[level].toFloat() / around(ratio, level, tone)
-    return 1 - share * (1 - ((ratio + 0.02f).pow(0.8f) / shown).coerceAtMost(1f))
+private fun keepPalePrint(levels: IntArray, width: Int, noise: FloatArray, tones: List<IntArray>, reach: Int): ByteArray {
+    val kept = ByteArray(levels.size) { -1 }
+    if (levels.indices.none { it % 3 == 1 && tones[1][levels[it]] > PALE }) return kept
+    val soft = List(3) { c -> blurred(FloatArray(levels.size / 3) { levels[it * 3 + c].toFloat() }, width, reach) }
+    // The paper between and behind thin strokes. Unlike an average it holds no ink, and it keeps real edges in place.
+    val paper = soft.map { spread(spread(it, width, reach, ::maxOf), width, reach, ::minOf) }
+    for (i in noise.indices) {
+        val share = ((tones[1][paper[1][i].toInt()] - PALE) / 20f).coerceIn(0f, 1f)
+        if (share == 0f) continue
+        fun detail(c: Int) = levels[i * 3 + c] - soft[c][i]
+        // Judged on all colors together, because noise rarely hits them all and print does.
+        val all = (detail(0) + 2 * detail(1) + detail(2)) / 4
+        val certainty = all * all / (all * all + 5 * noise[i] * noise[i] + 1)
+        for (c in 0..2) {
+            val level = levels[i * 3 + c]
+            val behind = paper[c][i].coerceAtLeast(1f)
+            // The lens spreads thin strokes into the paper, so most of their darkness has to be put back.
+            // At plain edges the paper is as dark as the pixel, and nothing is added.
+            val ink = (INK * certainty * detail(c)).coerceAtLeast(-INK * (behind - soft[c][i]))
+            val ratio = ((soft[c][i] + certainty * detail(c) + ink + 3 * noise[i]) / behind).coerceIn(0f, 1f)
+            val shown = tones[c][level] / tones[c][behind.toInt()].coerceAtLeast(1).toFloat()
+            if (shown > 0) kept[i * 3 + c] = (255 * (1 - share * (1 - (ratio.pow(0.8f) / shown).coerceAtMost(1f)))).toInt().toByte()
+        }
+    }
+    return kept
 }
 
-private fun around(ratio: Float, level: Int, tone: IntArray) = tone[(level / ratio).toInt().coerceIn(0, tone.size - 1)]
+/** Combines each value with its neighbors up to [PAPER] sensor pixels away in a square. */
+private inline fun spread(from: FloatArray, width: Int, reach: Int, pick: (Float, Float) -> Float): FloatArray {
+    val across = from.copyOf()
+    for (i in from.indices) {
+        val x = i % width
+        for (k in reach..PAPER * reach step reach) {
+            if (x >= k) across[i] = pick(across[i], from[i - k])
+            if (x + k < width) across[i] = pick(across[i], from[i + k])
+        }
+    }
+    val both = across.copyOf()
+    for (k in reach * width..PAPER * reach * width step reach * width) {
+        for (i in k until from.size) both[i] = pick(both[i], across[i - k])
+        for (i in 0 until from.size - k) both[i] = pick(both[i], across[i + k])
+    }
+    return both
+}
 
 /** Used only when the phone's own photo never arrived. */
 private fun plainTones(merger: BurstMerger, color: ColorRendering): List<IntArray> {
@@ -194,12 +235,10 @@ internal fun sharpen(pixels: IntArray, width: Int, noise: FloatArray, reach: Int
         val pixel = pixels[i]
         (54 * (pixel shr 16 and 255) + 183 * (pixel shr 8 and 255) + 19 * (pixel and 255)) / 256f
     }
-    fun blur(from: FloatArray, i: Int, step: Int) =
-        0.4026f * from[i] + 0.2442f * (from[i - step] + from[i + step]) + 0.0545f * (from[i - 2 * step] + from[i + 2 * step])
-    val across = FloatArray(pixels.size) { i -> if (i % width in 2 * reach until width - 2 * reach) blur(luminance, i, reach) else luminance[i] }
+    val soft = blurred(luminance, width, reach)
     for (y in 2 * reach until pixels.size / width - 2 * reach) for (x in 2 * reach until width - 2 * reach) {
         val i = y * width + x
-        val detail = luminance[i] - blur(across, i, reach * width)
+        val detail = luminance[i] - soft[i]
         val certainty = detail * detail / (detail * detail + 5 * noise[i] * noise[i] + 0.2f)
         val change = (detail * (3.1f * certainty * certainty - 0.6f)).coerceIn(-40f, 40f).roundToInt()
         val pixel = pixels[i]
@@ -207,6 +246,17 @@ internal fun sharpen(pixels: IntArray, width: Int, noise: FloatArray, reach: Int
         val g = ((pixel shr 8 and 255) + change).coerceIn(0, 255)
         val b = ((pixel and 255) + change).coerceIn(0, 255)
         pixels[i] = (255 shl 24) or (r shl 16) or (g shl 8) or b
+    }
+}
+
+/** Averages pixels [reach] apart. Values near the edges stay as they are. */
+private fun blurred(from: FloatArray, width: Int, reach: Int): FloatArray {
+    fun blur(values: FloatArray, i: Int, step: Int) =
+        0.4026f * values[i] + 0.2442f * (values[i - step] + values[i + step]) + 0.0545f * (values[i - 2 * step] + values[i + 2 * step])
+    val across = FloatArray(from.size) { i -> if (i % width in 2 * reach until width - 2 * reach) blur(from, i, reach) else from[i] }
+    val rows = 2 * reach until from.size / width - 2 * reach
+    return FloatArray(from.size) { i ->
+        if (i / width in rows && i % width in 2 * reach until width - 2 * reach) blur(across, i, reach * width) else from[i]
     }
 }
 
@@ -241,6 +291,15 @@ private fun shade(color: ColorRendering, channel: Int, x: Int, y: Int, merger: B
 }
 
 private const val STRIP = 64
+private const val TILE = 256
+
+/** Print needs help where the paper behind it is brighter than this. */
+private const val PALE = 225
+
+// shortcut: finds the paper around strokes up to 8 sensor pixels wide, search further if bold pale print fades.
+private const val PAPER = 4
+private const val INK = 3f
+private const val MARGIN = 2 + 2 * PAPER
 private const val LEVELS = 1 shl 14
 private const val BINS = 1024
 private const val SMOOTHING = 24
