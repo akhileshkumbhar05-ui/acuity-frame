@@ -27,11 +27,10 @@
     <string name="video_saved">Video saved to gallery</string>
     <string name="video_failed">Couldn’t save video</string>
     <string name="video_unavailable">Video recording is unavailable on this camera</string>
-    <string name="size_choose">How far is the phone from your eyes?</string>
-    <string name="size_whole">Whole scene</string>
     <string name="size_life">Life size</string>
-    <string name="size_life_at">Life size at %1$d cm</string>
-    <string name="size_unavailable">This camera can’t zoom to exact life size</string>
+    <string name="size_life_distance">Life size · %1$.1f m</string>
+    <string name="size_life_far">Life size · far</string>
+    <string name="size_unavailable">Life size out of reach</string>
     <string name="policy_choose">Attention policy</string>
     <string name="policy_use_baseline">Use baseline</string>
     <string name="policy_import">Import learned policy</string>

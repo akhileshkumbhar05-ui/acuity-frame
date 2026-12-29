@@ -23,13 +23,13 @@ class BurstMergerTest {
     }
 
     /** Contrast falls with frequency, as in natural scenes, up to about half the pixel sampling limit. */
-    private val waves = List(40) {
+    private var waves = List(40) {
         val frequency = 0.03 * 50.0.pow(random.nextDouble())
         val direction = random.nextDouble() * PI
         Wave(frequency * cos(direction), frequency * sin(direction), random.nextDouble() * 2 * PI, 0.04 / (1 + frequency))
     }
 
-    private fun scene(pose: Pose, column: Int, row: Int, color: Int): Double {
+    private fun scene(pose: Pose, column: Double, row: Double, color: Int): Double {
         val cx = column - WIDTH / 2.0
         val cy = row - HEIGHT / 2.0
         val x = cos(pose.angle) * cx - sin(pose.angle) * cy + pose.dx
@@ -41,7 +41,7 @@ class BurstMergerTest {
         val pixels = ShortArray(WIDTH * HEIGHT) { i ->
             val x = i % WIDTH
             val y = i / WIDTH
-            val light = if (inSquare(square, x, y)) 0.9 else scene(pose, x, y, format.colors[y % 2 * 2 + x % 2])
+            val light = if (inSquare(square, x, y)) 0.9 else scene(pose, x.toDouble(), y.toDouble(), format.colors[y % 2 * 2 + x % 2])
             val noisy = light + random.nextGaussian() * sqrt(NOISE * light + NOISE / 100)
             (64 + noisy * 959).roundToInt().coerceIn(0, 1023).toShort()
         }
@@ -62,7 +62,7 @@ class BurstMergerTest {
             val rows = FloatArray((bottom - top) * WIDTH * 3)
             merger.mergeRows(top, bottom, rows)
             for (y in maxOf(top, 24) until minOf(bottom, HEIGHT - 24)) for (x in 24 until WIDTH - 24) for (color in 0..2) {
-                val expected = if (inSquare(square, x, y)) 0.9 else scene(pose, x, y, color)
+                val expected = if (inSquare(square, x, y)) 0.9 else scene(pose, x.toDouble(), y.toDouble(), color)
                 val difference = rows[((y - top) * WIDTH + x) * 3 + color] - expected
                 sum += difference * difference
                 count++
@@ -77,6 +77,32 @@ class BurstMergerTest {
         val single = error(frames.take(1), poses)
         val merged = error(frames, poses)
         assertTrue("single $single, merged $merged", merged < single * 0.6)
+    }
+
+    @Test
+    fun finerGridShowsDetailBetweenTheSensorPixels() {
+        // Too fine for one frame's red and blue pixels, like the strokes of small print.
+        waves = waves + Wave(1.6, 1.5, 0.0, 0.2)
+        val frames = poses.map { shot(it) }
+        val coarse = BurstMerger(format, frames)
+        val fine = BurstMerger(format, frames, scale = 2)
+        val pose = poses[fine.referenceIndex]
+        val coarseRows = FloatArray(WIDTH * 41 * 3).also { coarse.mergeRows(200, 241, it) }
+        val fineRows = FloatArray(fine.width * 80 * 3).also { fine.mergeRows(400, 480, it) }
+        var enlargedError = 0.0
+        var fineError = 0.0
+        for (y in 1 until 79) for (x in 48 until fine.width - 48) for (color in 0..2) {
+            val column = (x + 0.5) / 2 - 0.5
+            val row = (y + 0.5) / 2 - 0.5
+            val expected = scene(pose, column, 200 + row, color)
+            fun near(i: Int, j: Int) = coarseRows[((row.toInt() + j) * WIDTH + column.toInt() + i) * 3 + color].toDouble()
+            val fx = column % 1
+            val fy = row % 1
+            val enlarged = (near(0, 0) * (1 - fx) + near(1, 0) * fx) * (1 - fy) + (near(0, 1) * (1 - fx) + near(1, 1) * fx) * fy
+            enlargedError += (enlarged - expected).pow(2)
+            fineError += (fineRows[(y * fine.width + x) * 3 + color] - expected).pow(2)
+        }
+        assertTrue("fine $fineError, enlarged $enlargedError", fineError < 0.7 * enlargedError)
     }
 
     @Test

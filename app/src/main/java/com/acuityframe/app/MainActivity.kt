@@ -7,7 +7,11 @@ import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
+import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.TotalCaptureResult
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -18,12 +22,14 @@ import android.util.Log
 import android.util.Size
 import android.view.View
 import android.widget.Button
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
@@ -59,8 +65,10 @@ import com.acuityframe.app.camera.FocusOverlay
 import com.acuityframe.app.camera.LiveDepthEstimator
 import com.acuityframe.app.camera.FullSensorActivity
 import com.acuityframe.app.camera.cameraReport
+import com.acuityframe.app.camera.LIFE_SIZE
+import com.acuityframe.app.camera.focusedMm
+import com.acuityframe.app.camera.isNewSize
 import com.acuityframe.app.camera.lifeSizeZoom
-import com.acuityframe.app.camera.pixelsPerDegree
 import com.acuityframe.app.camera.showReport
 import com.acuityframe.app.depth.DepthLabActivity
 import com.acuityframe.app.detail.PhotoPoint
@@ -83,15 +91,16 @@ class MainActivity : ComponentActivity() {
     private lateinit var policyButton: Button
     private lateinit var depthButton: Button
     private lateinit var burstButton: Button
-    private lateinit var sizeButton: Button
+    private lateinit var sizeSwitch: Switch
     private lateinit var liveDepth: LiveDepthEstimator
     private val selectedPolicy = AtomicReference<LearnedAttentionPolicy?>()
     private var policyDocument: String? = null
     private var cameraProvider: ProcessCameraProvider? = null
     private var camera: Camera? = null
+    private var lens: CameraCharacteristics? = null
 
-    /** Eye to screen distance that the picture is life-size for, or 0 to show the whole scene. */
-    private var eyesMm = 0
+    /** How far away the camera is focused, once the phone has said so. */
+    private var subjectMm: Double? = null
     private var previewUseCase: Preview? = null
     private var analysis: ImageAnalysis? = null
     private var photoCapture: ImageCapture? = null
@@ -150,9 +159,8 @@ class MainActivity : ComponentActivity() {
         depthButton.setOnClickListener { openCameraScreen(DepthLabActivity::class.java) }
         burstButton = findViewById(R.id.open_burst)
         burstButton.setOnClickListener { openCameraScreen(BurstActivity::class.java) }
-        eyesMm = savedInstanceState?.getInt("eyesMm") ?: 0
-        sizeButton = findViewById(R.id.camera_size)
-        sizeButton.setOnClickListener { showSizeChoices() }
+        sizeSwitch = findViewById(R.id.camera_size)
+        sizeSwitch.setOnCheckedChangeListener { _, _ -> applySize() }
         findViewById<Button>(R.id.check_updates).setOnClickListener { updates.check(manual = true) }
         findViewById<Button>(R.id.camera_check).setOnClickListener { checkCamera() }
         policyButton = findViewById(R.id.camera_policy)
@@ -200,7 +208,6 @@ class MainActivity : ComponentActivity() {
         outState.putString("policyDocument", policyDocument)
         outState.putString("lastPhoto", lastPhoto?.toString())
         outState.putBoolean("videoMode", videoMode)
-        outState.putInt("eyesMm", eyesMm)
         super.onSaveInstanceState(outState)
     }
 
@@ -232,42 +239,41 @@ class MainActivity : ComponentActivity() {
             .show()
     }
 
-    private fun showSizeChoices() {
-        val distances = listOf(0, 250, 300, 350, 400, 500, 600)
-        val labels = distances.map { if (it == 0) getString(R.string.size_whole) else getString(R.string.size_life_at, it / 10) }
-        AlertDialog.Builder(this)
-            .setTitle(R.string.size_choose)
-            .setSingleChoiceItems(labels.toTypedArray(), distances.indexOf(eyesMm)) { dialog, item ->
-                eyesMm = distances[item]
-                applySize()
-                dialog.dismiss()
-            }
-            .show()
-    }
-
     private fun applySize() {
-        sizeButton.setText(if (eyesMm == 0) R.string.size_whole else R.string.size_life)
         val camera = camera ?: return
         val limits = camera.cameraInfo.zoomState.value ?: return
-        val wanted = if (eyesMm == 0) 1f else lifeSizeZoom(camera)
-        if (wanted == null || wanted !in limits.minZoomRatio..limits.maxZoomRatio) {
-            showCameraMessage(R.string.size_unavailable)
+        val wanted = if (sizeSwitch.isChecked) lifeSizeZoom() else 1f
+        val distance = subjectMm
+        sizeSwitch.text = when {
+            wanted == null || wanted !in limits.minZoomRatio..limits.maxZoomRatio -> getString(R.string.size_unavailable)
+            !sizeSwitch.isChecked || distance == null -> getString(R.string.size_life)
+            distance > 5000 -> getString(R.string.size_life_far)
+            else -> getString(R.string.size_life_distance, distance / 1000)
         }
-        camera.cameraControl.setZoomRatio((wanted ?: 1f).coerceIn(limits.minZoomRatio, limits.maxZoomRatio))
+        val zoom = (wanted ?: 1f).coerceIn(limits.minZoomRatio, limits.maxZoomRatio)
+        // Changing size in the middle of a recording would look like a jump.
+        if (recording == null && isNewSize(zoom, limits.zoomRatio)) camera.cameraControl.setZoomRatio(zoom)
     }
 
-    @OptIn(ExperimentalCamera2Interop::class)
-    private fun lifeSizeZoom(camera: Camera): Float? {
-        val info = Camera2CameraInfo.from(camera.cameraInfo)
-        val focal = info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull() ?: return null
-        val sensor = info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE) ?: return null
+    private fun lifeSizeZoom(): Float? {
+        val lens = lens ?: return null
         val stream = previewUseCase?.resolutionInfo?.resolution ?: return null
         // The preview fills the view, so one of its sides can extend past the screen.
         val long = maxOf(previewView.width, previewView.height)
         val short = minOf(previewView.width, previewView.height)
         val shown = maxOf(long, short * maxOf(stream.width, stream.height) / minOf(stream.width, stream.height))
-        val metrics = resources.displayMetrics
-        return lifeSizeZoom(pixelsPerDegree(focal, sensor.width, shown), (metrics.xdpi + metrics.ydpi) / 2 / 25.4, eyesMm).toFloat()
+        return lifeSizeZoom(lens, resources.displayMetrics, shown, subjectMm)
+    }
+
+    private val focusResults = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
+            runOnUiThread {
+                val distance = lens?.let { focusedMm(it, result) }
+                if (distance == null || distance == subjectMm) return@runOnUiThread
+                subjectMm = distance
+                applySize()
+            }
+        }
     }
 
     private fun importPolicy(uri: Uri) {
@@ -334,6 +340,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @OptIn(ExperimentalCamera2Interop::class)
     @SuppressLint("MissingPermission") // startCamera is entered only after a permission check or grant.
     private fun bindCamera(provider: ProcessCameraProvider) {
         val viewport = checkNotNull(previewView.viewPort)
@@ -351,6 +358,7 @@ class MainActivity : ComponentActivity() {
         fun createPreview(highDetail: Boolean): Preview = Preview.Builder()
             .setTargetRotation(viewport.rotation)
             .apply {
+                Camera2Interop.Extender(this).setSessionCaptureCallback(focusResults)
                 if (highDetail) {
                     setResolutionSelector(ResolutionSelector.Builder()
                         .setResolutionStrategy(ResolutionStrategy(
@@ -441,6 +449,8 @@ class MainActivity : ComponentActivity() {
         frontCamera = selector == CameraSelector.DEFAULT_FRONT_CAMERA
         focusOverlay.bind(previewView, camera)
         this.camera = camera
+        lens = getSystemService(CameraManager::class.java)
+            .getCameraCharacteristics(Camera2CameraInfo.from(camera.cameraInfo).cameraId)
         applySize()
         cameraProvider = provider
         val binding = Any()
@@ -454,7 +464,7 @@ class MainActivity : ComponentActivity() {
         )
         policyButton.visibility = if (analysis != null) View.VISIBLE else View.GONE
         depthButton.visibility = View.VISIBLE
-        sizeButton.visibility = View.VISIBLE
+        sizeSwitch.visibility = View.VISIBLE
         burstButton.visibility = if (Build.VERSION.SDK_INT >= 29 && BurstActivity.burstCamera(this) != null) {
             View.VISIBLE
         } else {
@@ -469,11 +479,11 @@ class MainActivity : ComponentActivity() {
         if (savingPhoto || startingVideo || recording != null || finishingVideo || previewUseCase == null) return
         releaseCamera()
         depthButton.visibility = View.GONE
-        sizeButton.visibility = View.GONE
+        sizeSwitch.visibility = View.GONE
         burstButton.visibility = View.GONE
         modeButton.visibility = View.GONE
         updateShutter()
-        startActivity(Intent(this, screen))
+        startActivity(Intent(this, screen).putExtra(LIFE_SIZE, sizeSwitch.isChecked))
     }
 
     private fun releaseCamera() {
@@ -481,6 +491,8 @@ class MainActivity : ComponentActivity() {
         cameraProvider?.unbind(*listOfNotNull(previewUseCase, analysis, photoCapture, videoCapture).toTypedArray())
         previewUseCase = null
         camera = null
+        lens = null
+        subjectMm = null
         analysis = null
         photoCapture = null
         videoCapture = null
@@ -500,7 +512,7 @@ class MainActivity : ComponentActivity() {
         val busy = savingPhoto || startingVideo || recording != null || finishingVideo
         focusOverlay.capturePending = savingPhoto || startingVideo
         depthButton.isEnabled = !busy && !startingCamera
-        sizeButton.isEnabled = depthButton.isEnabled
+        sizeSwitch.isEnabled = depthButton.isEnabled
         burstButton.isEnabled = depthButton.isEnabled
         modeButton.isEnabled = !busy && !startingCamera
         modeButton.setText(if (videoMode) R.string.photo_mode else R.string.video_mode)

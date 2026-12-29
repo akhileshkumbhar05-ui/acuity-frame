@@ -11,10 +11,14 @@ import android.hardware.camera2.CameraExtensionCharacteristics as Extension
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.params.StreamConfigurationMap
+import android.hardware.display.DisplayManager
 import android.os.Build
+import android.util.DisplayMetrics
 import android.util.Size
+import android.view.Display
 import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.hypot
 import kotlin.math.tan
 
 /** Pixels covering one degree at the image center, for an output spanning the full sensor width. */
@@ -32,6 +36,7 @@ internal fun cameraReport(context: Context): String {
     }
     return buildString {
         appendLine("${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}")
+        appendLine(screenSize(context))
         // Some phones answer for lenses they leave out of the official list.
         val unlisted = (0 until 100).map(Int::toString).filter { id ->
             id !in listed && id !in physical && runCatching { manager.getCameraCharacteristics(id) }.isSuccess
@@ -104,6 +109,16 @@ private fun StringBuilder.describe(camera: C) {
     for (key in vendor.filter { FULL_RESOLUTION.containsMatchIn(it.name) }) {
         appendLine("  ${key.name} = ${runCatching { plain(camera[key]) }.getOrElse { "unreadable" }}")
     }
+}
+
+/** Life size depends on this, and some phones misreport it. */
+@Suppress("DEPRECATION") // The replacement needs Android 11.
+private fun screenSize(context: Context): String {
+    val screen = DisplayMetrics()
+    context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(screen)
+    val inches = hypot(screen.widthPixels / screen.xdpi, screen.heightPixels / screen.ydpi)
+    return "Screen: %.2f inches, %d x %d, %.0f pixels per inch"
+        .format(Locale.ROOT, inches, screen.widthPixels, screen.heightPixels, (screen.xdpi + screen.ydpi) / 2)
 }
 
 private fun describe(size: Size, frameNanos: Long, focal: Float?, sensorWidth: Float?): String {

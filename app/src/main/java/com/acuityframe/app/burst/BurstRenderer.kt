@@ -7,28 +7,35 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-/** The camera's own color decisions for the reference frame. [toSrgb] is row-major. */
-internal class ColorRendering(val gains: FloatArray, val toSrgb: FloatArray, val shading: LensShadingMap?)
+/**
+ * The camera's own color decisions for the reference frame. [toSrgb] is row-major.
+ * [shading] covers the whole sensor, and the picture is the middle 1 / [zoom] of it.
+ */
+internal class ColorRendering(val gains: FloatArray, val toSrgb: FloatArray, val shading: LensShadingMap?, val zoom: Float)
 
 /**
  * Turns merged sensor data into an sRGB picture, with sharpening that a single frame would be too noisy for.
  * Brightness and color follow [phone], the phone's own photo from the same burst, at about half size and the same way up.
  */
 internal fun renderBurst(merger: BurstMerger, format: RawFormat, color: ColorRendering, phone: Bitmap?): Bitmap {
-    val bitmap = Bitmap.createBitmap(format.width, format.height, Bitmap.Config.ARGB_8888)
-    val tones = if (phone != null) phoneTones(merger, format, color, phone) else plainTones(merger, color)
+    val width = merger.width
+    val height = merger.height
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val tones = if (phone != null) phoneTones(merger, color, phone) else plainTones(merger, color)
+    // Blur from the lens and sensor covers more pixels on a finer grid.
+    val reach = width / format.width
 
-    IntStream.range(0, (format.height + STRIP - 1) / STRIP).parallel().forEach { strip ->
+    IntStream.range(0, (height + STRIP - 1) / STRIP).parallel().forEach { strip ->
         val first = strip * STRIP
-        val last = minOf(first + STRIP, format.height)
-        // Sharpening needs two neighboring rows on each side.
-        val top = maxOf(0, first - 2)
-        val bottom = minOf(format.height, last + 2)
-        val rgb = FloatArray((bottom - top) * format.width * 3)
+        val last = minOf(first + STRIP, height)
+        // Sharpening needs neighboring rows on each side.
+        val top = maxOf(0, first - 2 * reach)
+        val bottom = minOf(height, last + 2 * reach)
+        val rgb = FloatArray((bottom - top) * width * 3)
         merger.mergeRows(top, bottom, rgb)
-        val pixels = IntArray((bottom - top) * format.width) { i ->
+        val pixels = IntArray((bottom - top) * width) { i ->
             var pixel = 255 shl 24
-            develop(rgb, i * 3, i % format.width, top + i / format.width, format, color) { channel, level ->
+            develop(rgb, i * 3, i % width, top + i / width, merger, color) { channel, level ->
                 pixel = pixel or (tones[channel][level] shl (16 - 8 * channel))
             }
             pixel
@@ -36,15 +43,15 @@ internal fun renderBurst(merger: BurstMerger, format: RawFormat, color: ColorRen
         val noise = FloatArray(pixels.size) { i ->
             // Green carries most of the brightness.
             val level = rgb[i * 3 + 1]
-            val gain = color.gains[1] * shade(color.shading, 1, i % format.width, top + i / format.width, format) * (LEVELS - 1)
-            val spread = gain * sqrt(format.noiseVariance(level) / merger.frameCount)
+            val gain = color.gains[1] * shade(color, 1, i % width, top + i / width, merger) * (LEVELS - 1)
+            val spread = gain * sqrt(format.noiseVariance(level) / merger.samples)
             // Four deviations each way, because tones are whole numbers.
             fun tone(offset: Float) = tones[1][(level * gain + offset).toInt().coerceIn(0, LEVELS - 1)]
             (tone(4 * spread) - tone(-4 * spread)) / 8f
         }
-        sharpen(pixels, format.width, noise)
+        sharpen(pixels, width, noise, reach)
         synchronized(bitmap) {
-            bitmap.setPixels(pixels, (first - top) * format.width, format.width, 0, first, format.width, last - first)
+            bitmap.setPixels(pixels, (first - top) * width, width, 0, first, width, last - first)
         }
     }
     if (phone != null) matchLocally(bitmap, phone)
@@ -76,12 +83,12 @@ private fun matchLocally(bitmap: Bitmap, phone: Bitmap) {
     }
 }
 
-private fun phoneTones(merger: BurstMerger, format: RawFormat, color: ColorRendering, phone: Bitmap): List<IntArray> {
+private fun phoneTones(merger: BurstMerger, color: ColorRendering, phone: Bitmap): List<IntArray> {
     val seen = List(3) { IntArray(LEVELS) }
-    val row = FloatArray(format.width * 3)
-    for (y in 32 until format.height step 64) {
+    val row = FloatArray(merger.width * 3)
+    for (y in 32 until merger.height step 64) {
         merger.mergeRows(y, y + 1, row)
-        for (x in 0 until format.width) develop(row, x * 3, x, y, format, color) { channel, level -> seen[channel][level]++ }
+        for (x in 0 until merger.width) develop(row, x * 3, x, y, merger, color) { channel, level -> seen[channel][level]++ }
     }
     val pixels = IntArray(phone.width * phone.height)
     phone.getPixels(pixels, 0, phone.width, 0, 0, phone.width, phone.height)
@@ -126,18 +133,19 @@ private fun plainTones(merger: BurstMerger, color: ColorRendering): List<IntArra
 /**
  * Restores contrast that the lens and the merge blur away, and calms differences that are likely noise.
  * [noise] is the expected standard deviation of each pixel, in the same steps as its color.
+ * [reach] is the distance between the pixels it compares.
  */
-internal fun sharpen(pixels: IntArray, width: Int, noise: FloatArray) {
+internal fun sharpen(pixels: IntArray, width: Int, noise: FloatArray, reach: Int = 1) {
     val luminance = FloatArray(pixels.size) { i ->
         val pixel = pixels[i]
         (54 * (pixel shr 16 and 255) + 183 * (pixel shr 8 and 255) + 19 * (pixel and 255)) / 256f
     }
     fun blur(from: FloatArray, i: Int, step: Int) =
         0.4026f * from[i] + 0.2442f * (from[i - step] + from[i + step]) + 0.0545f * (from[i - 2 * step] + from[i + 2 * step])
-    val across = FloatArray(pixels.size) { i -> if (i % width in 2 until width - 2) blur(luminance, i, 1) else luminance[i] }
-    for (y in 2 until pixels.size / width - 2) for (x in 2 until width - 2) {
+    val across = FloatArray(pixels.size) { i -> if (i % width in 2 * reach until width - 2 * reach) blur(luminance, i, reach) else luminance[i] }
+    for (y in 2 * reach until pixels.size / width - 2 * reach) for (x in 2 * reach until width - 2 * reach) {
         val i = y * width + x
-        val detail = luminance[i] - blur(across, i, width)
+        val detail = luminance[i] - blur(across, i, reach * width)
         val certainty = detail * detail / (detail * detail + 5 * noise[i] * noise[i] + 0.2f)
         val change = (detail * (3.1f * certainty * certainty - 0.6f)).coerceIn(-40f, 40f).roundToInt()
         val pixel = pixels[i]
@@ -149,13 +157,13 @@ internal fun sharpen(pixels: IntArray, width: Int, noise: FloatArray) {
 }
 
 private inline fun develop(
-    rgb: FloatArray, offset: Int, x: Int, y: Int, format: RawFormat, color: ColorRendering,
+    rgb: FloatArray, offset: Int, x: Int, y: Int, merger: BurstMerger, color: ColorRendering,
     write: (channel: Int, level: Int) -> Unit,
 ) {
     // Clipped sensor pixels must reach 1 in every channel, or highlights turn pink.
-    val r = (rgb[offset] * color.gains[0] * shade(color.shading, 0, x, y, format)).coerceIn(0f, 1f)
-    val g = (rgb[offset + 1] * color.gains[1] * shade(color.shading, 1, x, y, format)).coerceIn(0f, 1f)
-    val b = (rgb[offset + 2] * color.gains[2] * shade(color.shading, 3, x, y, format)).coerceIn(0f, 1f)
+    val r = (rgb[offset] * color.gains[0] * shade(color, 0, x, y, merger)).coerceIn(0f, 1f)
+    val g = (rgb[offset + 1] * color.gains[1] * shade(color, 1, x, y, merger)).coerceIn(0f, 1f)
+    val b = (rgb[offset + 2] * color.gains[2] * shade(color, 3, x, y, merger)).coerceIn(0f, 1f)
     val m = color.toSrgb
     for (channel in 0..2) {
         val linear = m[channel * 3] * r + m[channel * 3 + 1] * g + m[channel * 3 + 2] * b
@@ -163,10 +171,11 @@ private inline fun develop(
     }
 }
 
-private fun shade(map: LensShadingMap?, channel: Int, x: Int, y: Int, format: RawFormat): Float {
-    if (map == null) return 1f
-    val column = x.toFloat() / (format.width - 1) * (map.columnCount - 1)
-    val row = y.toFloat() / (format.height - 1) * (map.rowCount - 1)
+private fun shade(color: ColorRendering, channel: Int, x: Int, y: Int, merger: BurstMerger): Float {
+    val map = color.shading ?: return 1f
+    fun onSensor(position: Int, size: Int) = 0.5f + (position.toFloat() / (size - 1) - 0.5f) / color.zoom
+    val column = onSensor(x, merger.width) * (map.columnCount - 1)
+    val row = onSensor(y, merger.height) * (map.rowCount - 1)
     val left = column.toInt()
     val top = row.toInt()
     val right = minOf(left + 1, map.columnCount - 1)

@@ -37,14 +37,20 @@ internal class RawFormat(
  * Merges a handheld RAW burst into full color at every pixel, a simplified form of
  * Wronski et al., "Handheld Multi-Frame Super-Resolution" (arXiv 1905.03277). Hand shake places
  * real red, green and blue samples between the reference's own, so no color has to be guessed.
+ * The merged picture has [scale] pixels for each sensor pixel along each side.
  */
-internal class BurstMerger(private val format: RawFormat, private val frames: List<RawFrame>) {
-    private val width = format.width
-    private val height = format.height
-    private val halfWidth = width / 2
-    private val halfHeight = height / 2
+internal class BurstMerger(private val format: RawFormat, private val frames: List<RawFrame>, private val scale: Int = 1) {
+    private val rawWidth = format.width
+    private val rawHeight = format.height
+    val width = rawWidth * scale
+    val height = rawHeight * scale
+    private val halfWidth = rawWidth / 2
+    private val halfHeight = rawHeight / 2
+    private val kernel = if (scale == 1) KERNEL else FINE_KERNEL
     val referenceIndex: Int
-    val frameCount get() = frames.size
+
+    /** About how many samples each merged green value averages, on the cautious side. A finer grid shares them out. */
+    val samples = frames.size * if (scale == 1) 1f else 0.36f
     private val flows: List<Flow?>
     private val smoothed: List<ShortArray>
 
@@ -71,8 +77,8 @@ internal class BurstMerger(private val format: RawFormat, private val frames: Li
     fun mergeRows(top: Int, bottom: Int, rgb: FloatArray) {
         val weights = FloatArray((bottom - top) * width * 3)
         rgb.fill(0f, 0, weights.size)
-        val halfTop = top / 2
-        val halfRows = (bottom - 1) / 2 - halfTop + 1
+        val halfTop = top / (2 * scale)
+        val halfRows = (bottom - 1) / (2 * scale) - halfTop + 1
         val shiftX = FloatArray(halfRows * halfWidth)
         val shiftY = FloatArray(halfRows * halfWidth)
         val trust = FloatArray(halfRows * halfWidth)
@@ -101,19 +107,19 @@ internal class BurstMerger(private val format: RawFormat, private val frames: Li
         shiftX: FloatArray, shiftY: FloatArray, trust: FloatArray,
         sums: FloatArray, weights: FloatArray,
     ) {
-        val firstRow = (floor(top + shiftY.min()).toInt() - 1).coerceIn(0, height - 1)
-        val lastRow = (floor(bottom + shiftY.max()).toInt() + 2).coerceIn(firstRow, height - 1)
-        val raw = ShortArray((lastRow - firstRow + 1) * width)
-        for (y in firstRow..lastRow) frame.readRow(y, raw, (y - firstRow) * width, width)
+        val firstRow = (floor(onSensor(top) + shiftY.min()).toInt() - 1).coerceIn(0, rawHeight - 1)
+        val lastRow = (floor(onSensor(bottom) + shiftY.max()).toInt() + 2).coerceIn(firstRow, rawHeight - 1)
+        val raw = ShortArray((lastRow - firstRow + 1) * rawWidth)
+        for (y in firstRow..lastRow) frame.readRow(y, raw, (y - firstRow) * rawWidth, rawWidth)
 
         for (y in top until bottom) {
-            val halfRow = (y / 2 - halfTop) * halfWidth
+            val halfRow = (y / (2 * scale) - halfTop) * halfWidth
             for (x in 0 until width) {
-                val half = halfRow + x / 2
+                val half = halfRow + x / (2 * scale)
                 val confidence = trust[half]
                 if (confidence == 0f) continue
-                val sourceX = x + shiftX[half]
-                val sourceY = y + shiftY[half]
+                val sourceX = onSensor(x) + shiftX[half]
+                val sourceY = onSensor(y) + shiftY[half]
                 val nearX = floor(sourceX + 0.5f).toInt()
                 val nearY = floor(sourceY + 0.5f).toInt()
                 val kernelX = ((nearX - sourceX + 0.5f) * PHASES).toInt() * 3 + 1
@@ -122,14 +128,14 @@ internal class BurstMerger(private val format: RawFormat, private val frames: Li
                 for (j in -1..1) {
                     val rawY = nearY + j
                     if (rawY < firstRow || rawY > lastRow) continue
-                    val rowWeight = KERNEL[kernelY + j] * confidence
-                    val rawRow = (rawY - firstRow) * width
+                    val rowWeight = kernel[kernelY + j] * confidence
+                    val rawRow = (rawY - firstRow) * rawWidth
                     val colorRow = (rawY and 1) * 2
                     for (i in -1..1) {
                         val rawX = nearX + i
-                        if (rawX < 0 || rawX >= width) continue
+                        if (rawX < 0 || rawX >= rawWidth) continue
                         val slot = output + format.colors[colorRow + (rawX and 1)]
-                        val weight = rowWeight * KERNEL[kernelX + i]
+                        val weight = rowWeight * kernel[kernelX + i]
                         sums[slot] += weight * (raw[rawRow + rawX].toInt() and 0xffff)
                         weights[slot] += weight
                     }
@@ -137,6 +143,9 @@ internal class BurstMerger(private val format: RawFormat, private val frames: Li
             }
         }
     }
+
+    /** Where the middle of a merged pixel falls among the sensor pixels. */
+    private fun onSensor(position: Int) = (position + 0.5f) / scale - 0.5f
 
     /** Rejects parts of a frame that still differ from the reference, such as moving objects. */
     private fun measureTrust(
@@ -206,12 +215,12 @@ internal class BurstMerger(private val format: RawFormat, private val frames: Li
         val black = format.black.sum()
         val range = 4 * format.white - black
         IntStream.range(0, halfHeight).parallel().forEach { y ->
-            val rows = ShortArray(2 * width)
-            frame.readRow(2 * y, rows, 0, width)
-            frame.readRow(2 * y + 1, rows, width, width)
+            val rows = ShortArray(2 * rawWidth)
+            frame.readRow(2 * y, rows, 0, rawWidth)
+            frame.readRow(2 * y + 1, rows, rawWidth, rawWidth)
             for (x in 0 until halfWidth) {
                 val sum = (rows[2 * x].toInt() and 0xffff) + (rows[2 * x + 1].toInt() and 0xffff) +
-                    (rows[width + 2 * x].toInt() and 0xffff) + (rows[width + 2 * x + 1].toInt() and 0xffff)
+                    (rows[rawWidth + 2 * x].toInt() and 0xffff) + (rows[rawWidth + 2 * x + 1].toInt() and 0xffff)
                 data[y * halfWidth + x] = (sum - black) / range
             }
         }
@@ -243,10 +252,14 @@ internal class BurstMerger(private val format: RawFormat, private val frames: Li
     private companion object {
         const val LEVELS = 32000f
         const val PHASES = 32
-        const val KERNEL_SIGMA = 0.5f
-        val KERNEL = FloatArray((PHASES + 1) * 3) {
+        val KERNEL = kernel(0.5f)
+
+        // A finer grid is only worth having if each pixel listens to the samples closest to it.
+        val FINE_KERNEL = kernel(0.3f)
+
+        fun kernel(sigma: Float) = FloatArray((PHASES + 1) * 3) {
             val distance = it / 3 / PHASES.toFloat() - 0.5f + it % 3 - 1
-            exp(-distance * distance / (2 * KERNEL_SIGMA * KERNEL_SIGMA))
+            exp(-distance * distance / (2 * sigma * sigma))
         }
     }
 }

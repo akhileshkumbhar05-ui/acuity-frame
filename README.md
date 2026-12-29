@@ -43,7 +43,7 @@ Run the attention tests with `./gradlew :app:testDebugUnitTest`.
 
 On an Android phone, open the app and allow camera access. Tap a spot in the preview to focus and meter exposure there. A green ring means autofocus reported success. The focus stays on the tapped plane until you tap again or leave the viewfinder. To test it, hold the phone still and place a nearby object just beside some text farther away. Tap the text near the object's edge, then tap the object and compare their sharpness in the preview.
 
-The main viewfinder runs [MiDaS v2.1 small](https://github.com/isl-org/MiDaS/releases/tag/v2_1) on recent preview frames to estimate which parts of the image are closer or farther away. When the tap is near a change in depth, the lens gets a smaller autofocus region so it is less likely to pick up an adjacent plane. Exposure uses the regular metering area. Framing and magnification stay fixed. If the depth estimate is stale or unavailable, the viewfinder uses standard tap-to-focus. A copy of the MiDaS MIT license is bundled with the app.
+The main viewfinder runs [MiDaS v2.1 small](https://github.com/isl-org/MiDaS/releases/tag/v2_1) on recent preview frames to estimate which parts of the image are closer or farther away. When the tap is near a change in depth, the lens gets a smaller autofocus region so it is less likely to pick up an adjacent plane. Exposure uses the regular metering area. Focusing changes the magnification only while **Life size** is on. If the depth estimate is stale or unavailable, the viewfinder uses standard tap-to-focus. A copy of the MiDaS MIT license is bundled with the app.
 
 Use `adb logcat -s AcuityAttention:D` to watch selections, accepted results, and discarded results. Change a selected region between analyzed frames to test whether its in-flight result gets discarded. Camera motion and uneven lighting changes can also trigger revisions. For a color test, try two differently colored objects of similar brightness and inspect the logged relevance and detail. The analyzer processes at most eight frames per second and checks each result against the next analyzed frame. The log reports pixel-inspection time and decision-to-feedback delay. The latter includes the deliberate wait and does not measure camera-to-display latency. Analysis runs locally without saving preview frames.
 
@@ -53,7 +53,11 @@ The app first requests a higher-detail preview and high-resolution JPEG. In vide
 
 ### See things at life size
 
-Tap **Whole scene** and choose how far the phone is from your eyes. The camera then zooms so that things on the screen look as large as they do past its edge, like looking through a window. The preview, photos and videos all use this framing. View a saved photo or video full screen from the same distance to see it at life size. A phone screen covers only a small part of your view, so less of the scene fits. To check the size, line up an edge that runs behind the phone and continues past it. If the size is slightly off, choose another distance. The size is exact for things about 1.5 m from your eyes. Nearer things look somewhat too large and farther things too small. Burst photo does not use this setting yet.
+**Life size** is on by default. The camera zooms so that things on the screen look as large as they do past its edge, like looking through a window. The preview, photos, videos and bursts all use this framing. Turn the switch off to see the whole scene.
+
+The zoom comes from the lens, the physical size of the phone's screen, how far away the camera is focused, and a phone held 35 cm from the eyes. The switch shows the focus distance in use. Phones differ in how accurately they report it, and phones that do not report it are treated as focused at 1.15 m. The zoom does not change during a recording. A phone screen covers only a small part of your view, so less of the scene fits. **Camera check** lists the screen size the phone reports. If that is wrong, life size is wrong by the same ratio.
+
+To check the size, line up an edge that runs behind the phone and continues past it. View saved photos and videos upright at the full width of the screen from the same distance to see them at life size.
 
 ### Inspect original photo detail
 
@@ -135,7 +139,7 @@ A large file is not proof of detail, so the test compares each result with an en
 
 **Burst photo** appears on Android 10 or newer when the back camera offers RAW and burst capture. Tap to focus, then tap **Take burst** and hold the phone normally for a moment. The app captures eight RAW frames with one exposure, aligns them, and merges them into a full-color photo on the phone. The small shifts from hand shake put real color samples between the reference frame's own, which recovers detail and lowers noise. Areas that moved are taken from the sharpest frame only. The method is a simplified form of [Handheld Multi-Frame Super-Resolution](https://arxiv.org/abs/1905.03277).
 
-Each burst saves two files in **Pictures/Acuity Frame**: `_burst.jpg` is the merged result, and `_phone.jpg` is the phone's own processing of the last frame. Compare them at the same zoom. The merged photo keeps the camera's 12.6 MP-class size, takes its brightness, color and minimum contrast from `_phone.jpg` area by area, and is oriented for portrait only.
+Each burst saves two files in **Pictures/Acuity Frame**: `_burst.jpg` is the merged result, and `_phone.jpg` is the phone's own processing of the last frame. Compare them at the same zoom. With **Life size** on, only the middle of the sensor is used, so the app takes 16 frames, merges them onto a grid twice as fine, and opens the result at life size. With it off, the merged photo keeps the camera's 12.6 MP-class size. Both take their brightness, color and minimum contrast from `_phone.jpg` area by area, and are oriented for portrait only.
 
 ## Measure live depth and text visibility
 

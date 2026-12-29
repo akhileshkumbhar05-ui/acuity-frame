@@ -9,7 +9,7 @@ import androidx.annotation.RequiresApi
 
 /** Adds a JPEG to the gallery. A failed [write] leaves nothing behind. */
 @RequiresApi(29)
-internal fun Context.savePhoto(name: String, write: (Uri) -> Unit) {
+internal fun Context.savePhoto(name: String, write: (Uri) -> Unit): Uri {
     val values = ContentValues().apply {
         put(MediaStore.Images.Media.DISPLAY_NAME, name)
         put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
@@ -24,4 +24,5 @@ internal fun Context.savePhoto(name: String, write: (Uri) -> Unit) {
         contentResolver.delete(uri, null, null)
         throw error
     }
+    return uri
 }
