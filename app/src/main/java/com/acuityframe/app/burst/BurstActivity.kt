@@ -32,6 +32,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.util.Size
 import android.view.MotionEvent
+import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
@@ -108,6 +109,7 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
     private var takeNow = false
     private var previewFrames = 0
     private var subjectMm: Double? = null
+    private var metered: CaptureResult? = null
     private var shot: Shot? = null
     private var whenFocused: ((Boolean) -> Unit)? = null
 
@@ -311,6 +313,7 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
 
     private val previewResults = object : CameraCaptureSession.CaptureCallback() {
         override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
+            metered = result
             focusedMm(camera, result)?.let { subjectMm = it }
             applySize()
             if (takeNow && whenFocused == null && (++previewFrames > SETTLE_FRAMES || settled(result))) {
@@ -396,33 +399,50 @@ class BurstActivity : ComponentActivity(), SurfaceHolder.Callback {
         // The sensor lies on its side, so its rows run across the screen.
         val current = Shot(Size(raw.width, raw.height), 1 / zoom, shownWidth() / zoom)
         shot = current
-        val requests = List(current.frames) { index ->
+        fun still(target: Surface, change: CaptureRequest.Builder.() -> Unit) =
             checkNotNull(device).createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
-                addTarget(raw.surface)
+                addTarget(target)
                 applyFocusAndZoom()
                 // Frames can only be averaged if they share one exposure and color balance.
                 set(CaptureRequest.CONTROL_AE_LOCK, true)
                 set(CaptureRequest.CONTROL_AWB_LOCK, true)
                 set(CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE, CameraMetadata.STATISTICS_LENS_SHADING_MAP_MODE_ON)
-                if (index == current.frames - 1) {
-                    addTarget(checkNotNull(jpegReader).surface)
-                    set(CaptureRequest.JPEG_ORIENTATION, camera[C.SENSOR_ORIENTATION])
-                    set(CaptureRequest.JPEG_QUALITY, 97)
-                }
+                change()
             }.build()
+        // First, while the camera still has its own exposure.
+        val phone = still(checkNotNull(jpegReader).surface) {
+            set(CaptureRequest.JPEG_ORIENTATION, camera[C.SENSOR_ORIENTATION])
+            set(CaptureRequest.JPEG_QUALITY, 97)
         }
-        active.captureBurst(requests, object : CameraCaptureSession.CaptureCallback() {
+        val frames = List(current.frames) { still(raw.surface) { darken() } }
+        active.captureBurst(listOf(phone) + frames, object : CameraCaptureSession.CaptureCallback() {
             override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
-                current.results.add(result)
+                if (request !== phone) current.results.add(result)
                 finishShot()
             }
 
             override fun onCaptureFailed(session: CameraCaptureSession, request: CaptureRequest, failure: CaptureFailure) {
-                current.lost++
+                if (request !== phone) current.lost++
                 finishShot()
             }
         }, handler)
         handler.postDelayed({ if (shot === current) finishShot(timedOut = true) }, CAPTURE_WAIT_MS)
+    }
+
+    /** Leaves the exposure alone on cameras without manual control. */
+    private fun CaptureRequest.Builder.darken() {
+        val manual = camera[C.REQUEST_AVAILABLE_CAPABILITIES]
+            ?.contains(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR) == true
+        val lowest = camera[C.SENSOR_INFO_SENSITIVITY_RANGE]?.lower
+        val sensitivity = metered?.get(CaptureResult.SENSOR_SENSITIVITY)
+        val nanos = metered?.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+        val frame = metered?.get(CaptureResult.SENSOR_FRAME_DURATION)
+        if (!manual || lowest == null || sensitivity == null || nanos == null || frame == null) return
+        val (lowered, shortened) = burstExposure(sensitivity, nanos, lowest)
+        set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
+        set(CaptureRequest.SENSOR_SENSITIVITY, lowered)
+        set(CaptureRequest.SENSOR_EXPOSURE_TIME, shortened)
+        set(CaptureRequest.SENSOR_FRAME_DURATION, frame)
     }
 
     private fun finishShot(timedOut: Boolean = false) {

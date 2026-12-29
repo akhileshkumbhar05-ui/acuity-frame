@@ -24,6 +24,9 @@ internal fun renderBurst(merger: BurstMerger, format: RawFormat, color: ColorRen
     val height = merger.height
     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     val tones = if (phone != null) phoneTones(merger, color, phone) else plainTones(merger, color)
+    val surroundings = merger.reference.half().half()
+    // How bright each pixel stays, out of 255, once detail in the highlights is restored.
+    val kept = ByteArray(width * height)
     // Blur from the lens and sensor covers more pixels on a finer grid.
     val reach = width / format.width
 
@@ -52,11 +55,32 @@ internal fun renderBurst(merger: BurstMerger, format: RawFormat, color: ColorRen
             (tone(4 * spread) - tone(-4 * spread)) / 8f
         }
         sharpen(pixels, width, noise, reach)
+        for (y in first until last) for (x in 0 until width) {
+            val i = ((y - top) * width + x) * 3
+            val around = surroundings.at((x + 0.5f) / width * surroundings.width - 0.5f, (y + 0.5f) / height * surroundings.height - 0.5f)
+            var level = 0
+            develop(rgb, i, x, y, merger, color) { channel, value -> if (channel == 1) level = value }
+            val light = (rgb[i] + 2 * rgb[i + 1] + rgb[i + 2]) / 4
+            kept[y * width + x] = (255 * highlightDetail(light / around, level, tones[1])).toInt().toByte()
+        }
         synchronized(bitmap) {
             bitmap.setPixels(pixels, (first - top) * width, width, 0, first, width, last - first)
         }
     }
     if (phone != null) matchLocally(bitmap, phone)
+    // Last, because the phone's photo has often lost this detail and matching it would remove it again.
+    IntStream.range(0, height).parallel().forEach { y ->
+        val row = IntArray(width)
+        synchronized(bitmap) { bitmap.getPixels(row, 0, width, 0, y, width, 1) }
+        for (x in 0 until width) {
+            val keep = kept[y * width + x].toInt() and 255
+            if (keep == 255) continue
+            var pixel = 255 shl 24
+            for (c in 0..2) pixel = pixel or (channel(row[x], c) * keep / 255 shl (16 - 8 * c))
+            row[x] = pixel
+        }
+        synchronized(bitmap) { bitmap.setPixels(row, 0, width, 0, y, width, 1) }
+    }
     return bitmap
 }
 
@@ -124,10 +148,25 @@ internal fun matchTone(seen: IntArray, wanted: IntArray): IntArray {
     return IntArray(seen.size) { smooth[SRGB_BIN[it]] }
 }
 
+/**
+ * How much darker a pixel must be for its difference from the area around it to look as strong as it really is.
+ * Tones close to white squeeze such differences until pale print disappears, while eyes adapt to each area.
+ * [ratio] is the pixel's light compared with that area, and [level] is its position in [tone].
+ */
+internal fun highlightDetail(ratio: Float, level: Int, tone: IntArray): Float {
+    // Noise can push the darkest pixels to zero or below.
+    if (ratio >= 1 || ratio <= 0 || level == 0) return 1f
+    val around = tone[(level / ratio).toInt().coerceAtMost(tone.size - 1)]
+    val share = ((around - 225) / 20f).coerceIn(0f, 1f)
+    if (share == 0f) return 1f
+    val shown = tone[level].toFloat() / around
+    return 1 - share * (1 - ((ratio + 0.02f).pow(0.8f) / shown).coerceAtMost(1f))
+}
+
 /** Used only when the phone's own photo never arrived. */
 private fun plainTones(merger: BurstMerger, color: ColorRendering): List<IntArray> {
     val sorted = merger.reference.data.filterIndexed { i, _ -> i % 101 == 0 }.sorted()
-    val exposure = (0.8f / sorted[sorted.size * 99 / 100].coerceAtLeast(0.01f) / color.gains[1]).coerceIn(1f, 4f)
+    val exposure = (0.8f / sorted[sorted.size * 99 / 100].coerceAtLeast(0.01f) / color.gains[1]).coerceIn(1f, 4f * HEADROOM)
     val tone = IntArray(LEVELS) { SRGB_BIN[(it * exposure).toInt().coerceAtMost(LEVELS - 1)] * 255 / (BINS - 1) }
     return List(3) { tone }
 }

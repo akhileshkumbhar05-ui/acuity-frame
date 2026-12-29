@@ -12,6 +12,15 @@ internal fun middle(size: Int, share: Float): IntRange {
     return start until start + length
 }
 
+/** Burst frames are this many times darker than the phone would take them, so white things keep their detail. */
+internal const val HEADROOM = 3f
+
+/** Sensor sensitivity and exposure time for a burst frame. Lowering the sensitivity first costs no light. */
+internal fun burstExposure(sensitivity: Int, nanos: Long, lowestSensitivity: Int): Pair<Int, Long> {
+    val lowered = (sensitivity / HEADROOM).toInt().coerceAtLeast(minOf(lowestSensitivity, sensitivity))
+    return lowered to (nanos * (sensitivity / HEADROOM) / lowered).toLong()
+}
+
 /** One RAW16 frame. [stride] counts pixels, not bytes. */
 internal class RawFrame(private val pixels: ShortBuffer, private val stride: Int) {
     fun readRow(y: Int, target: ShortArray, offset: Int, width: Int) {

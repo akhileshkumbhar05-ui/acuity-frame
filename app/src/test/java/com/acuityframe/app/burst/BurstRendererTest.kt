@@ -47,6 +47,25 @@ class BurstRendererTest {
     }
 
     @Test
+    fun palePrintOnAWhiteLabelStaysVisible() {
+        // Like a phone's curve: everything above a quarter of full light is squeezed into the last few steps.
+        val tone = IntArray(1 shl 14) { if (it < 4096) it * 240 / 4096 else 240 + (it - 4096) * 15 / 12288 }
+        val label = 10000
+        fun shown(ratio: Float) = (label * ratio).toInt().let { tone[it] * highlightDetail(ratio, it, tone) }
+        assertEquals(tone[label].toFloat(), shown(1f), 0.1f)
+        assertTrue("print ${shown(0.7f)} on ${shown(1f)}", shown(0.7f) in 170f..200f)
+        // Areas in the middle tones already show their contrast, and noise can make dark pixels negative.
+        assertEquals(1f, highlightDetail(0.7f, 2000, tone), 0f)
+        assertEquals(1f, highlightDetail(-0.1f, 0, tone), 0f)
+    }
+
+    @Test
+    fun burstFramesAreDarkerWithoutLosingLightWherePossible() {
+        assertEquals(400 to 20_000_000L, burstExposure(1200, 20_000_000, 100))
+        assertEquals(100 to 5_000_000L, burstExposure(150, 10_000_000, 100))
+    }
+
+    @Test
     fun stripsJoinWithoutSeams() {
         val whole = ripple(20, 40)
         val lower = whole.copyOfRange(18 * width, whole.size).also { sharpen(it, width, FloatArray(it.size) { 1f }) }
