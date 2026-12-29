@@ -57,7 +57,7 @@ Two parts of the project are trained by trial and reward. Neither keeps learning
 | Sees | How fast the phone moves (3 levels) and how much hidden border is left (3 levels) | Three yes-or-no signals: relevance and detail of the first region, detail of the second |
 | Reward | Less visible shake and sudden change | New detail seen, minus small costs for looking and waiting |
 | Method | Q-learning (Watkins and Dayan, 1992) with a 9 × 3 table | Monte Carlo control with an 8 × 3 table |
-| Practice | 400 simulated minutes of hand shake in each of four trainings, keeping the best | Your own video clips |
+| Practice | 400 simulated minutes of hand shake in each of four trainings, keeping the best | My own video clips |
 | Code | `SteadierTest` trains, `Steadier` uses the result | `tools/train_attention.py` trains, `LearnedAttentionPolicy` uses the result |
 
 **Steadying** needs learning because each choice has a later cost: holding still uses up the hidden border, and letting go shows the shake. On 24 simulated minutes it had not practiced on, the learned policy scored 14% less shake cost than the best single setting used all the time. The hand shake is simulated, with only its strength taken from real clips, so this is not a measurement on phones. The tests repeat the training and fail if the app's table differs from the result.
