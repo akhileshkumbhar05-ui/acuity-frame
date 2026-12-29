@@ -1,6 +1,6 @@
 # Acuity Frame
 
-Acuity Frame is an Android camera project inspired by how the eyes and brain work together to perceive a scene. The aim is for photos and videos to look the way the scene looked to you: things appear at the size your eyes saw them, with as much fine detail as the phone can capture. The app zooms the viewfinder to life size, merges bursts of RAW frames into more detailed photos that keep the whole scene, steadies video, and uses scene depth to focus on what you tap. All of this runs on the phone, without sending pictures anywhere.
+Acuity Frame is an Android camera project inspired by how the eyes and brain work together to perceive a scene. The aim is for photos and videos to look the way the scene looked to you: things appear at the size your eyes saw them, with as much fine detail as the phone can capture. The app zooms the viewfinder to life size, merges bursts of RAW frames into more detailed photos that keep the whole scene, steadies video with a policy trained by [reinforcement learning](#reinforcement-learning), and uses scene depth to focus on what you tap. All of this runs on the phone, without sending pictures anywhere.
 
 ## Develop locally
 
@@ -46,6 +46,26 @@ The default policy prioritizes relevance multiplied by uncertainty. It is a dete
 
 Run the app's unit tests, including those for attention, with `./gradlew :app:testDebugUnitTest`.
 
+## Reinforcement learning
+
+Two parts of the project are trained by trial and reward. Neither keeps learning on the phone, and nothing from the phone is sent anywhere.
+
+| | Steady viewfinder and video | Where to look closer |
+| --- | --- | --- |
+| Status | In use in the app | Experiment, off by default |
+| Decides | Hold still, or follow the hand, and how quickly | Inspect the region with the highest priority, the one with the strongest texture, or wait |
+| Sees | How fast the phone moves (3 levels) and how much hidden border is left (3 levels) | Three yes-or-no signals: relevance and detail of the first region, detail of the second |
+| Reward | Less visible shake and sudden change | New detail seen, minus small costs for looking and waiting |
+| Method | Q-learning (Watkins and Dayan, 1992) with a 9 × 3 table | Monte Carlo control with an 8 × 3 table |
+| Practice | 400 simulated minutes of hand shake in each of four trainings, keeping the best | Your own video clips |
+| Code | `SteadierTest` trains, `Steadier` uses the result | `tools/train_attention.py` trains, `LearnedAttentionPolicy` uses the result |
+
+**Steadying** needs learning because each choice has a later cost: holding still uses up the hidden border, and letting go shows the shake. On 24 simulated minutes it had not practiced on, the learned policy scored 14% less shake cost than the best single setting used all the time. The hand shake is simulated, with only its strength taken from real clips, so this is not a measurement on phones. The tests repeat the training and fail if the app's table differs from the result.
+
+**Where to look closer** comes without a trained policy. The app uses fixed rules until you [train and import one](#train-a-policy-and-try-it-on-android). It affects background analysis, not photos or videos.
+
+The networks that sharpen photos and video, described under [life size](#see-things-at-life-size), are not reinforcement learning. They learned by copying a larger network.
+
 ## Try the live preview
 
 On an Android phone, open the app and allow camera access. Tap a spot in the preview to focus and meter exposure there. A green ring means autofocus reported success. The focus stays on the tapped plane until you tap again or leave the viewfinder. To test it, hold the phone still and place a nearby object just beside some text farther away. Tap the text near the object's edge, then tap the object and compare their sharpness in the preview.
@@ -64,7 +84,7 @@ The app first requests a higher-detail preview and high-resolution JPEG. In vide
 
 The zoom comes from the lens, the physical size of the phone's screen, how far away the camera is focused, and a phone held 35 cm from the eyes. The switch shows the focus distance in use. Phones differ in how accurately they report it, and phones that do not report it are treated as focused at 1.15 m. The zoom does not change during a recording. A phone screen covers only a small part of your view, so less of the scene fits. **Camera check** lists the screen size the phone reports. If that is wrong, life size is wrong by the same ratio.
 
-While the viewfinder is zoomed in, it also cancels hand shake, and recordings are steadied the same way. It measures how far the picture around the spot you tapped slipped since the last frame and moves it back, using up to 12% of the picture on each side that it keeps hidden. Deliberate moves are followed with a gentle start and stop. Whether to hold still or follow a deliberate move was learned with Q-learning on simulated hand shake, in `SteadierTest`. The app uses the finished choices and does not keep learning. On phones where this fails, the app returns to the plain viewfinder and recording.
+While the viewfinder is zoomed in, it also cancels hand shake, and recordings are steadied the same way. It measures how far the picture around the spot you tapped slipped since the last frame and moves it back, using up to 12% of the picture on each side that it keeps hidden. Deliberate moves are followed with a gentle start and stop. When to hold still and when to follow was learned by [reinforcement learning](#reinforcement-learning). On phones where this fails, the app returns to the plain viewfinder and recording.
 
 While **Life size** is on, small neural networks on the phone also bring out detail. One sharpens every frame of the viewfinder and of videos on the graphics chip. It turns itself off if it takes more than 12 ms a frame, and **Camera check** shows the time. A larger one sharpens merged photos after they are taken. Both learned to imitate [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) with some added contrast, using generated text, [Open Images](https://storage.googleapis.com/openimages/web/index.html) photos (CC BY 2.0) and pictures taken with this app. They make edges cleaner and print stronger, but cannot restore letters the camera did not resolve. A copy of the Real-ESRGAN license is bundled with the app.
 
