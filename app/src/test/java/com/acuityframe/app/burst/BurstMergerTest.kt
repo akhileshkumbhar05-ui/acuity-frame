@@ -7,6 +7,7 @@ import java.util.Random
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -107,6 +108,29 @@ class BurstMergerTest {
     }
 
     @Test
+    fun straightEdgesStayStraightInSteadyHands() {
+        for (upright in listOf(false, true)) {
+            fun light(across: Double, color: Int) = LABEL[color] / (1 + exp(-(across - 100.25) / 0.45)) + 0.03
+            val moves = List(16) { random.nextGaussian() * 0.15 to random.nextGaussian() * 0.15 }
+            val frames = moves.map { (dx, dy) ->
+                RawFrame(ShortBuffer.wrap(ShortArray(WIDTH * HEIGHT) { i ->
+                    val light = light(if (upright) i % WIDTH + dx else i / WIDTH + dy, format.colors[i / WIDTH % 2 * 2 + i % 2])
+                    (64 + light * 959).roundToInt().toShort()
+                }), WIDTH)
+            }
+            val merger = BurstMerger(format, frames, scale = 2)
+            val rows = FloatArray(60 * merger.width * 3).also { merger.mergeRows(170, 230, it) }
+            fun value(along: Int, across: Int, color: Int) =
+                rows[(if (upright) along * merger.width + across else (across - 170) * merger.width + along) * 3 + color]
+            // The color filter repeats every four merged pixels, so two apart is where a zigzag shows most.
+            val zigzag = (190 until 210).maxOf { across ->
+                (0..2).maxOf { color -> (20 until 40).maxOf { abs(value(it, across, color) - value(it + 2, across, color)) } }
+            }
+            assertTrue("upright $upright: $zigzag", zigzag < 0.12)
+        }
+    }
+
+    @Test
     fun croppingKeepsTheColorFilterAndTheMiddle() {
         for (size in listOf(3072, 4096)) for (share in listOf(1f, 0.531f, 0.26f)) {
             val part = middle(size, share)
@@ -129,5 +153,6 @@ class BurstMergerTest {
         const val HEIGHT = 480
         const val NOISE = 4e-4f
         val LEVELS = doubleArrayOf(0.25, 0.4, 0.3)
+        val LABEL = doubleArrayOf(0.8, 0.85, 0.7)
     }
 }

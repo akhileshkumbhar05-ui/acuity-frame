@@ -91,8 +91,32 @@ internal class BurstMerger(private val format: RawFormat, private val frames: Li
 
     /** Writes linear, black-subtracted sensor RGB for rows [top] until [bottom]. Safe to call in parallel. */
     fun mergeRows(top: Int, bottom: Int, rgb: FloatArray) {
-        val weights = FloatArray((bottom - top) * width * 3)
-        rgb.fill(0f, 0, weights.size)
+        for (start in top until bottom step CHUNK) mergeChunk(top, start, minOf(start + CHUNK, bottom), rgb)
+    }
+
+    private fun mergeChunk(top: Int, start: Int, end: Int, rgb: FloatArray) {
+        // The correction below compares each row with rows on both sides.
+        val first = maxOf(0, start - scale)
+        val last = minOf(height, end + scale)
+        val average = FloatArray((last - first) * width * 3)
+        val awayX = FloatArray(average.size)
+        val awayY = FloatArray(average.size)
+        averageRows(first, last, average, awayX, awayY)
+        val across = scale * 3
+        val down = across * width
+        for (y in start until end) for (x in 0 until width) for (color in 0..2) {
+            val i = ((y - first) * width + x) * 3 + color
+            var value = average[i]
+            // Samples of a color often lie to one side of a pixel, and the side alternates. Edges look jagged without this.
+            if (x in scale until width - scale) value -= awayX[i] * (average[i + across] - average[i - across]) / 2
+            if (y in scale until height - scale) value -= awayY[i] * (average[i + down] - average[i - down]) / 2
+            rgb[((y - top) * width + x) * 3 + color] = value
+        }
+    }
+
+    /** Averages the samples around each pixel. [awayX] and [awayY] tell how many sensor pixels away from it they were. */
+    private fun averageRows(top: Int, bottom: Int, rgb: FloatArray, awayX: FloatArray, awayY: FloatArray) {
+        val weights = FloatArray(rgb.size)
         val halfTop = top / (2 * scale)
         val halfRows = (bottom - 1) / (2 * scale) - halfTop + 1
         val shiftX = FloatArray(halfRows * halfWidth)
@@ -107,7 +131,7 @@ internal class BurstMerger(private val format: RawFormat, private val frames: Li
             } else {
                 measureTrust(flow, smoothed[index], halfTop, halfRows, shiftX, shiftY, trust)
             }
-            accumulate(frames[index], top, bottom, halfTop, shiftX, shiftY, trust, rgb, weights)
+            accumulate(frames[index], top, bottom, halfTop, shiftX, shiftY, trust, rgb, weights, awayX, awayY)
         }
         val black = FloatArray(3) { color ->
             format.colors.indices.filter { format.colors[it] == color }.map { format.black[it] }.average().toFloat()
@@ -115,13 +139,15 @@ internal class BurstMerger(private val format: RawFormat, private val frames: Li
         for (i in weights.indices) {
             val level = black[i % 3]
             rgb[i] = (rgb[i] / weights[i] - level) / (format.white - level)
+            awayX[i] /= weights[i]
+            awayY[i] /= weights[i]
         }
     }
 
     private fun accumulate(
         frame: RawFrame, top: Int, bottom: Int, halfTop: Int,
         shiftX: FloatArray, shiftY: FloatArray, trust: FloatArray,
-        sums: FloatArray, weights: FloatArray,
+        sums: FloatArray, weights: FloatArray, awayX: FloatArray, awayY: FloatArray,
     ) {
         val firstRow = (floor(onSensor(top) + shiftY.min()).toInt() - 1).coerceIn(0, rawHeight - 1)
         val lastRow = (floor(onSensor(bottom) + shiftY.max()).toInt() + 2).coerceIn(firstRow, rawHeight - 1)
@@ -154,6 +180,8 @@ internal class BurstMerger(private val format: RawFormat, private val frames: Li
                         val weight = rowWeight * kernel[kernelX + i]
                         sums[slot] += weight * (raw[rawRow + rawX].toInt() and 0xffff)
                         weights[slot] += weight
+                        awayX[slot] += weight * (rawX - sourceX)
+                        awayY[slot] += weight * (rawY - sourceY)
                     }
                 }
             }
@@ -268,6 +296,9 @@ internal class BurstMerger(private val format: RawFormat, private val frames: Li
     private companion object {
         const val LEVELS = 32000f
         const val PHASES = 32
+
+        /** Rows merged at once, to need little memory. */
+        const val CHUNK = 32
         val KERNEL = kernel(0.5f)
 
         // A finer grid is only worth having if each pixel listens to the samples closest to it.
